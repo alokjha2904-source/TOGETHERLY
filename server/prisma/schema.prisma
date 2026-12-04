@@ -1,0 +1,118 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  passwordHash  String
+  displayName   String
+  avatarUrl     String?
+  bio           String?
+  locationLabel String?
+  timezone      String?  @default("UTC")
+  statusMessage String?  @default("Thinking of you")
+  lastActiveAt  DateTime @default(now())
+  roomId        String?
+  room          Room?    @relation("RoomMembers", fields: [roomId], references: [id], onDelete: SetNull)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  messages         Message[]
+  uploadedMemories Memory[]
+  startedDates     DateNightSession[]
+}
+
+model Room {
+  id                    String    @id @default(cuid())
+  name                  String    @default("Our Cozy Sanctuary")
+  inviteCode            String    @unique
+  coupleNickname        String?
+  relationshipStartDate DateTime?
+  anniversaryDate       DateTime?
+  storyNote             String?
+  ambiencePreset        String    @default("pink-sunset")
+  totalWatchSeconds     Int       @default(0)
+  totalMoviesWatched    Int       @default(0)
+  totalVirtualDates     Int       @default(0)
+  totalHeartsSent       Int       @default(0)
+  youtubeQueue          Json      @default("[]")
+  currentVideoId        String?
+  currentVideoTitle     String?
+  createdById           String
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  members          User[]             @relation("RoomMembers")
+  messages         Message[]
+  memories         Memory[]
+  dateNightLogs    DateNightSession[]
+  watchSessions    WatchSession[]
+}
+
+model Message {
+  id            String    @id @default(cuid())
+  roomId        String
+  room          Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  senderId      String
+  sender        User      @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  type          String    @default("text") // text | gif | image | voice | romantic
+  content       String
+  mediaUrl      String?
+  mediaDuration Float?
+  readAt        DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([roomId, createdAt])
+}
+
+model Memory {
+  id           String   @id @default(cuid())
+  roomId       String
+  room         Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  uploadedById String
+  uploadedBy   User     @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+  title        String
+  caption      String?
+  imageUrl     String
+  specialDate  DateTime @default(now())
+  isMilestone  Boolean  @default(false)
+  location     String?
+  createdAt    DateTime @default(now())
+
+  @@index([roomId, specialDate])
+}
+
+model DateNightSession {
+  id              String    @id @default(cuid())
+  roomId          String
+  room            Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  startedById     String
+  startedBy       User      @relation(fields: [startedById], references: [id], onDelete: Cascade)
+  theme           String
+  activityType    String?
+  durationSeconds Int       @default(0)
+  notes           String?
+  startedAt       DateTime  @default(now())
+  endedAt         DateTime?
+
+  @@index([roomId, startedAt])
+}
+
+model WatchSession {
+  id                     String    @id @default(cuid())
+  roomId                 String
+  room                   Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  mode                   String    // local | youtube
+  title                  String
+  durationWatchedSeconds Int       @default(0)
+  startedAt              DateTime  @default(now())
+  endedAt                DateTime?
+
+  @@index([roomId, startedAt])
+}

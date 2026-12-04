@@ -1,0 +1,18 @@
+{
+  "name": "togetherly",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TOGETHERLY - A private virtual space for long-distance couples",
+  "scripts": {
+    "dev": "concurrently -n SERVER,CLIENT -c magenta,cyan \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "start": "npm --prefix server run start",
+    "db:generate": "npm --prefix server run db:generate",
+    "db:push": "npm --prefix server run db:push",
+    "test:e2e": "node tests/e2e-verify.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "playwright-core": "^1.51.1"
+  }
+}

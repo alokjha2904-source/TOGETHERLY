@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --color-blush-50: #fff7fa;
+  --color-blush-100: #ffeaf2;
+  --color-blush-200: #ffd6e6;
+  --color-rose-brand: #e84b7a;
+  --color-lavender-soft: #ede9fe;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background: linear-gradient(135deg, #fff6f9 0%, #fceef5 45%, #f4eeff 100%);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  h1, h2, .font-romantic {
+    font-family: var(--font-serif);
+  }
+}
+
+.glass-panel {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 20px 50px -15px rgba(209, 98, 146, 0.16), 0 4px 16px -4px rgba(167, 139, 250, 0.12);
+}
+
+.glass-dark {
+  background: rgba(34, 18, 34, 0.72);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 228, 240, 0.2);
+  box-shadow: 0 24px 60px -15px rgba(15, 6, 18, 0.45);
+}
+
+.soft-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.soft-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.soft-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(232, 75, 122, 0.25);
+  border-radius: 9999px;
+}
+
+.soft-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(232, 75, 122, 0.45);
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px) translateX(0px);
+  }
+  50% {
+    transform: translateY(-14px) translateX(6px);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 7s ease-in-out infinite;
+}
