@@ -2,10 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Captions,
+  Check,
+  Copy,
   Film,
   Headphones,
   Info,
   Maximize2,
+  Music,
   Pause,
   Play,
   Radio,
@@ -52,10 +55,12 @@ export function LocalMoviePlayer() {
     call,
   } = useRoom();
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const extAudioRef = useRef<HTMLAudioElement | null>(null);
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const partnerCopyInputRef = useRef<HTMLInputElement | null>(null);
   const subtitleInputRef = useRef<HTMLInputElement | null>(null);
+  const extAudioInputRef = useRef<HTMLInputElement | null>(null);
 
   const [preferredMode, setPreferredMode] = useState<LocalStreamMode>('datachannel');
   const [isPlaying, setIsPlaying] = useState(false);
@@ -68,6 +73,10 @@ export function LocalMoviePlayer() {
   const [isBuffering, setIsBuffering] = useState(false);
   const [showLimitations, setShowLimitations] = useState(false);
   const [fileWarning, setFileWarning] = useState<string | null>(null);
+  const [silentCodecDetected, setSilentCodecDetected] = useState(false);
+  const [copiedFfmpeg, setCopiedFfmpeg] = useState(false);
+  const [extAudioUrl, setExtAudioUrl] = useState<string | null>(null);
+  const [extAudioName, setExtAudioName] = useState<string | null>(null);
   const loggedNewMovieRef = useRef<string | null>(null);
 
   const {
@@ -75,6 +84,8 @@ export function LocalMoviePlayer() {
     remoteMediaStream,
     subtitleUrl,
     subtitleName,
+    autoplayBlocked,
+    setAutoplayBlocked,
     transfer,
     selectLocalMovie,
     loadPartnerLocalCopy,
@@ -91,13 +102,50 @@ export function LocalMoviePlayer() {
     serverClockOffsetMs,
   });
 
-  // Sync <video> speaker volume with shared Audio Mixer state
+  // Sync <video> & optional companion <audio> volume with Audio Mixer state
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
-    video.volume = movieVolume;
-    video.muted = muted || movieVolume <= 0.005;
-  }, [movieVolume, muted, localVideoUrl, remoteMediaStream]);
+    if (video) {
+      video.volume = movieVolume;
+      video.muted = muted || movieVolume <= 0.005;
+    }
+    const extAud = extAudioRef.current;
+    if (extAud) {
+      extAud.volume = movieVolume;
+      extAud.muted = muted || movieVolume <= 0.005;
+    }
+  }, [movieVolume, muted, localVideoUrl, remoteMediaStream, extAudioUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (extAudioUrl) URL.revokeObjectURL(extAudioUrl);
+    };
+  }, [extAudioUrl]);
+
+  // Detect unsupported Dolby AC-3 / E-AC-3 / DTS audio silently dropped by Chrome
+  useEffect(() => {
+    if (!localVideoUrl || remoteMediaStream || extAudioUrl) {
+      setSilentCodecDetected(false);
+      return;
+    }
+    const checkId = window.setInterval(() => {
+      const v = videoRef.current as
+        | (HTMLVideoElement & {
+            webkitAudioDecodedByteCount?: number;
+            webkitVideoDecodedByteCount?: number;
+          })
+        | null;
+      if (!v || v.paused || v.muted || movieVolume <= 0.05 || v.currentTime < 1.5) return;
+      const vBytes = v.webkitVideoDecodedByteCount ?? 0;
+      const aBytes = v.webkitAudioDecodedByteCount;
+      if (vBytes > 0 && typeof aBytes === 'number' && aBytes === 0) {
+        setSilentCodecDetected(true);
+      } else if (typeof aBytes === 'number' && aBytes > 0) {
+        setSilentCodecDetected(false);
+      }
+    }, 1500);
+    return () => clearInterval(checkId);
+  }, [extAudioUrl, localVideoUrl, movieVolume, remoteMediaStream]);
 
   // Toggle HTML5 <track> cue visibility cleanly
   useEffect(() => {
@@ -146,6 +194,7 @@ export function LocalMoviePlayer() {
 
   const processSelectedVideoFile = async (file: File) => {
     setFileWarning(null);
+    setSilentCodecDetected(false);
     const ext = file.name.split('.').pop()?.toLowerCase() || '';
 
     let chosenMode = preferredMode;
@@ -153,15 +202,11 @@ export function LocalMoviePlayer() {
       chosenMode = 'mediastream';
       setPreferredMode('mediastream');
       setFileWarning(
-        `Large file (${formatBytes(file.size)}) loaded via Zero-RAM Stream (${ext.toUpperCase() || 'video'}). Press Play to broadcast live — or switch to Dual-File Sync if both partners have this file.${
-          ext === 'mkv' || ext === 'mov'
-            ? ' Note: if browser audio/codec fails (e.g. HEVC/AC3 MKV), convert/remux audio to AAC or use Chrome/Edge hardware decoding.'
-            : ''
-        }`,
+        `Large file (${formatBytes(file.size)}) loaded via Zero-RAM Stream (${ext.toUpperCase() || 'video'}). Press Play to watch — if audio is silent, your browser may not decode Dolby AC-3 / DTS audio inside ${ext.toUpperCase()}.`,
       );
     } else if (ext === 'mov' || ext === 'mkv') {
       setFileWarning(
-        `${ext.toUpperCase()} notice: Video tracks (H.264/VP9) play directly at zero RAM via URL.createObjectURL(). If audio uses AC3/DTS, browser codecs may require AAC audio or Dual-File playback.`,
+        `${ext.toUpperCase()} notice: Video tracks (H.264/VP9) play directly at zero RAM via URL.createObjectURL(). If there is no sound, the movie likely uses Dolby AC-3/DTS audio (Chrome supports AAC/Opus/MP3).`,
       );
     }
 
@@ -224,6 +269,26 @@ export function LocalMoviePlayer() {
       setFileWarning('Could not parse subtitle file. Please select a valid .srt or .vtt file.');
     }
     e.target.value = '';
+  };
+
+  const handleExtAudioChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (extAudioUrl) URL.revokeObjectURL(extAudioUrl);
+    const url = URL.createObjectURL(file);
+    setExtAudioUrl(url);
+    setExtAudioName(file.name);
+    setSilentCodecDetected(false);
+    setFileWarning(null);
+  };
+
+  const ffmpegCommand = `ffmpeg -i "${localMovieState.fileName || 'movie.mkv'}" -map 0:v:0 -map 0:a:0 -map 0:s? -c:v copy -c:a aac -b:a 192k -ac 2 -c:s mov_text "movie-aac.mp4"`;
+
+  const copyFfmpegCommand = async () => {
+    await navigator.clipboard.writeText(ffmpegCommand).catch(() => {});
+    setCopiedFfmpeg(true);
+    setTimeout(() => setCopiedFfmpeg(false), 2000);
   };
 
   const togglePlayPause = () => {
@@ -352,6 +417,14 @@ export function LocalMoviePlayer() {
             className="sr-only"
           />
 
+          <input
+            ref={extAudioInputRef}
+            type="file"
+            accept="audio/*,.mp3,.aac,.m4a,.wav,.ogg,.opus,*/*"
+            onChange={handleExtAudioChange}
+            className="sr-only"
+          />
+
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
@@ -420,6 +493,48 @@ export function LocalMoviePlayer() {
         </div>
       )}
 
+      {silentCodecDetected && (
+        <div
+          data-testid="silent-audio-codec-alert"
+          className="rounded-3xl border border-amber-300 bg-amber-50/95 p-4 text-xs text-amber-950 shadow-sm"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1 max-w-2xl">
+              <p className="flex items-center gap-1.5 font-bold text-amber-900">
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                No Audio Decoded (Dolby AC-3 / E-AC-3 / DTS not supported by Chrome)
+              </p>
+              <p className="text-amber-900/90">
+                Video is playing cleanly, but Chrome silently skips AC-3/DTS audio tracks used in most 10–15 GB MKV/BluRay files.
+                Convert only the audio track to AAC in ~20 seconds (zero video quality loss) or load an external audio track:
+              </p>
+              <code className="block overflow-x-auto rounded-xl bg-amber-950/10 px-3 py-1.5 font-mono text-[11px] text-amber-950">
+                {ffmpegCommand}
+              </code>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void copyFfmpegCommand()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 font-semibold text-white hover:bg-amber-700 cursor-pointer"
+              >
+                {copiedFfmpeg ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedFfmpeg ? 'Copied FFmpeg Fix!' : 'Copy 20s FFmpeg Fix'}
+              </button>
+              <button
+                type="button"
+                onClick={() => extAudioInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 font-semibold text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100 cursor-pointer"
+              >
+                <Music className="h-3.5 w-3.5" />
+                {extAudioName ? `Audio: ${extAudioName.slice(0, 14)}` : 'Load Companion Audio'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* WebRTC Transfer / Buffering Status */}
       {transfer.phase !== 'idle' && (
         <div className="glass-panel rounded-2xl px-4 py-3">
@@ -471,25 +586,50 @@ export function LocalMoviePlayer() {
         }`}
       >
         <div className="relative aspect-video w-full bg-black">
+          {extAudioUrl && (
+            <audio ref={extAudioRef} src={extAudioUrl} preload="auto" className="hidden" />
+          )}
           <video
             ref={videoRef}
             src={localVideoUrl || undefined}
-            preload="metadata"
+            preload="auto"
             playsInline
             onPlay={() => {
               setIsPlaying(true);
+              setAutoplayBlocked(false);
+              if (extAudioRef.current && videoRef.current) {
+                extAudioRef.current.currentTime = videoRef.current.currentTime;
+                extAudioRef.current.playbackRate = videoRef.current.playbackRate;
+                void extAudioRef.current.play().catch(() => {});
+              }
               emitSyncEvent('play');
             }}
             onPause={() => {
               setIsPlaying(false);
+              extAudioRef.current?.pause();
               emitSyncEvent('pause');
             }}
             onSeeked={() => {
-              if (videoRef.current) setCurrentTime(videoRef.current.currentTime);
+              if (videoRef.current) {
+                setCurrentTime(videoRef.current.currentTime);
+                if (extAudioRef.current) {
+                  extAudioRef.current.currentTime = videoRef.current.currentTime;
+                }
+              }
               emitSyncEvent('seek');
             }}
+            onRateChange={() => {
+              if (videoRef.current && extAudioRef.current) {
+                extAudioRef.current.playbackRate = videoRef.current.playbackRate;
+              }
+            }}
             onTimeUpdate={() => {
-              if (videoRef.current) setCurrentTime(videoRef.current.currentTime);
+              if (videoRef.current) {
+                setCurrentTime(videoRef.current.currentTime);
+                if (extAudioRef.current && Math.abs(extAudioRef.current.currentTime - videoRef.current.currentTime) > 0.18) {
+                  extAudioRef.current.currentTime = videoRef.current.currentTime;
+                }
+              }
             }}
             onLoadedMetadata={() => {
               if (videoRef.current) {
@@ -569,6 +709,25 @@ export function LocalMoviePlayer() {
               <div className="rounded-full bg-black/70 px-4 py-2 text-xs font-medium text-rose-100 backdrop-blur-md">
                 Buffering synchronized playback...
               </div>
+            </div>
+          )}
+
+          {autoplayBlocked && hasVideoSource && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/60 backdrop-blur-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  const v = videoRef.current;
+                  if (!v) return;
+                  v.muted = muted || movieVolume <= 0.005;
+                  v.volume = movieVolume;
+                  void v.play().then(() => setAutoplayBlocked(false)).catch(() => {});
+                }}
+                className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-rose-500 to-pink-500 px-6 py-3 text-sm font-bold text-white shadow-2xl hover:scale-105 cursor-pointer"
+              >
+                <Volume2 className="h-5 w-5" />
+                Tap to Unmute &amp; Play Synced Movie
+              </button>
             </div>
           )}
         </div>

@@ -47,6 +47,7 @@ export function useLocalMovieSync({
   const [streamMode, setStreamMode] = useState<LocalStreamMode>('datachannel');
   const [subtitleUrl, setSubtitleUrl] = useState<string | null>(null);
   const [subtitleName, setSubtitleName] = useState<string | null>(null);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [transfer, setTransfer] = useState<TransferProgress>({
     phase: 'idle',
     role: 'none',
@@ -412,7 +413,12 @@ export function useLocalMovieSync({
 
   const startLiveMediaStream = useCallback(
     async (file: File) => {
-      const videoEl = videoRef.current as (HTMLVideoElement & { captureStream?: () => MediaStream; mozCaptureStream?: () => MediaStream }) | null;
+      const videoEl = videoRef.current as
+        | (HTMLVideoElement & {
+            captureStream?: (fps?: number) => MediaStream;
+            mozCaptureStream?: (fps?: number) => MediaStream;
+          })
+        | null;
       if (!videoEl) return;
 
       const captureFn = videoEl.captureStream || videoEl.mozCaptureStream;
@@ -420,15 +426,37 @@ export function useLocalMovieSync({
         setTransfer((prev) => ({
           ...prev,
           phase: 'error',
-          message: 'captureStream() is unavailable in this browser; please use P2P DataChannel mode.',
+          message: 'captureStream() is unavailable in this browser; please use Dual-File Sync or DataChannel mode.',
         }));
         return;
       }
 
+      if (!partnerOnline) {
+        setTransfer({
+          phase: 'ready',
+          role: 'host',
+          fileName: file.name,
+          bytesTransferred: file.size,
+          totalBytes: file.size,
+          percent: 100,
+          mbps: 0,
+          bufferedPercent: 100,
+          message: 'Movie loaded locally (Zero-RAM). Waiting for partner to join before streaming...',
+          rttMs: null,
+        });
+        return;
+      }
+
+      let syncedTracksKey = '';
       const attachCaptureTracks = () => {
-        const stream = captureFn.call(videoEl);
+        // Cap captured video at 24fps so huge 11GB 1080p/4K files don't choke CPU & cause local buffering
+        const stream = captureFn.call(videoEl, 24);
         const tracks = stream.getTracks();
         if (tracks.length === 0) return false;
+
+        const key = tracks.map((t) => `${t.kind}:${t.id}`).sort().join(',');
+        if (key === syncedTracksKey) return true;
+        syncedTracksKey = key;
 
         const pc = ensureMoviePeerConnection(false);
         const senders = pc.getSenders();
@@ -441,6 +469,7 @@ export function useLocalMovieSync({
           }
         });
 
+        const hasAudio = tracks.some((t) => t.kind === 'audio');
         setTransfer({
           phase: 'streaming',
           role: 'host',
@@ -450,13 +479,16 @@ export function useLocalMovieSync({
           percent: 100,
           mbps: 0,
           bufferedPercent: 100,
-          message: 'Zero-RAM Live Stream active (captureStream over WebRTC)',
+          message: hasAudio
+            ? 'Zero-RAM Live Stream active (video + audio over WebRTC)'
+            : 'Zero-RAM Live Stream active (press Play or wait for audio track)...',
           rttMs: null,
         });
-        return true;
+        return hasAudio;
       };
 
-      if (!attachCaptureTracks()) {
+      const fullyReady = attachCaptureTracks();
+      if (!fullyReady) {
         const onReady = () => {
           if (attachCaptureTracks()) {
             videoEl.removeEventListener('loadeddata', onReady);
@@ -467,21 +499,23 @@ export function useLocalMovieSync({
         videoEl.addEventListener('loadeddata', onReady);
         videoEl.addEventListener('canplay', onReady);
         videoEl.addEventListener('playing', onReady);
-        setTransfer({
-          phase: 'connecting',
-          role: 'host',
-          fileName: file.name,
-          bytesTransferred: 0,
-          totalBytes: file.size,
-          percent: 100,
-          mbps: 0,
-          bufferedPercent: 100,
-          message: 'Loaded locally! Press Play to stream live frames (Zero-RAM) to partner.',
-          rttMs: null,
-        });
+        if (!syncedTracksKey) {
+          setTransfer({
+            phase: 'connecting',
+            role: 'host',
+            fileName: file.name,
+            bytesTransferred: 0,
+            totalBytes: file.size,
+            percent: 100,
+            mbps: 0,
+            bufferedPercent: 100,
+            message: 'Loaded locally! Press Play to stream live frames & audio (Zero-RAM) to partner.',
+            rttMs: null,
+          });
+        }
       }
     },
-    [ensureMoviePeerConnection, videoRef],
+    [ensureMoviePeerConnection, partnerOnline, videoRef],
   );
 
   const selectLocalMovie = useCallback(
@@ -680,8 +714,15 @@ export function useLocalMovieSync({
     ) {
       sentFileIdRef.current = activeFileIdRef.current;
       void sendFileViaDataChannel(selectedFileRef.current, activeFileIdRef.current);
+    } else if (
+      partnerOnline &&
+      selectedFileRef.current &&
+      activeFileIdRef.current &&
+      streamMode === 'mediastream'
+    ) {
+      void startLiveMediaStream(selectedFileRef.current);
     }
-  }, [partnerOnline, sendFileViaDataChannel, streamMode]);
+  }, [partnerOnline, sendFileViaDataChannel, startLiveMediaStream, streamMode]);
 
   // WebRTC signaling for 'movie' channel
   useEffect(() => {
@@ -760,7 +801,10 @@ export function useLocalMovieSync({
     }
 
     if (remoteState.isPlaying && video.paused) {
-      void video.play().catch(() => {});
+      void video
+        .play()
+        .then(() => setAutoplayBlocked(false))
+        .catch(() => setAutoplayBlocked(true));
     } else if (!remoteState.isPlaying && !video.paused) {
       video.pause();
     }
@@ -818,6 +862,8 @@ export function useLocalMovieSync({
     streamMode,
     subtitleUrl,
     subtitleName,
+    autoplayBlocked,
+    setAutoplayBlocked,
     transfer,
     selectLocalMovie,
     loadPartnerLocalCopy,
