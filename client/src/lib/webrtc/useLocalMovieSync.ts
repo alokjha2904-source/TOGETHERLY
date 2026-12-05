@@ -459,10 +459,12 @@ export function useLocalMovieSync({
       if (!attachCaptureTracks()) {
         const onReady = () => {
           if (attachCaptureTracks()) {
+            videoEl.removeEventListener('loadeddata', onReady);
             videoEl.removeEventListener('canplay', onReady);
             videoEl.removeEventListener('playing', onReady);
           }
         };
+        videoEl.addEventListener('loadeddata', onReady);
         videoEl.addEventListener('canplay', onReady);
         videoEl.addEventListener('playing', onReady);
         setTransfer({
@@ -474,7 +476,7 @@ export function useLocalMovieSync({
           percent: 100,
           mbps: 0,
           bufferedPercent: 100,
-          message: 'Press Play to begin Zero-RAM Live WebRTC stream to partner...',
+          message: 'Loaded locally! Press Play to stream live frames (Zero-RAM) to partner.',
           rttMs: null,
         });
       }
@@ -484,31 +486,22 @@ export function useLocalMovieSync({
 
   const selectLocalMovie = useCallback(
     async (file: File, chosenMode: LocalStreamMode) => {
-      await refreshIceConfig();
       transferAbortRef.current = true;
-      await new Promise((r) => setTimeout(r, 30));
-      transferAbortRef.current = false;
 
       const fileId = `${Date.now()}-${file.name}`;
+      const guessedMime =
+        file.type || (file.name.toLowerCase().endsWith('.mkv') ? 'video/matroska' : 'video/mp4');
+
+      // Attach file-backed Object URL IMMEDIATELY (Zero-RAM <50ms even for 11GB–15GB+ files)
       selectedFileRef.current = file;
       activeFileIdRef.current = fileId;
       setStreamMode(chosenMode);
       setRemoteMediaStream(null);
 
-      // Zero-RAM object URL reads slices directly from OS disk even for 15GB+ files
       revokeCurrentObjectUrl();
       const url = URL.createObjectURL(file);
       objectUrlRef.current = url;
       setLocalVideoUrl(url);
-
-      socket?.emit('local:announce', {
-        fileId,
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType: file.type || 'video/mp4',
-        duration: 0,
-        streamMode: chosenMode,
-      });
 
       if (chosenMode === 'dualfile') {
         sentFileIdRef.current = fileId;
@@ -524,12 +517,43 @@ export function useLocalMovieSync({
           message: 'Dual-File Instant Sync active (<50ms target drift) — awaiting partner copy',
           rttMs: null,
         });
-      } else if (chosenMode === 'datachannel') {
+      } else if (chosenMode === 'mediastream') {
+        setTransfer({
+          phase: 'connecting',
+          role: 'host',
+          fileName: file.name,
+          bytesTransferred: 0,
+          totalBytes: file.size,
+          percent: 100,
+          mbps: 0,
+          bufferedPercent: 100,
+          message: 'Movie loaded locally (Zero-RAM). Press Play to stream live to partner!',
+          rttMs: null,
+        });
+      }
+
+      socket?.emit('local:announce', {
+        fileId,
+        fileName: file.name,
+        fileSize: file.size,
+        mimeType: guessedMime,
+        duration: 0,
+        streamMode: chosenMode,
+      });
+
+      try {
+        await refreshIceConfig();
+      } catch {
+        // Fallback STUN
+      }
+      transferAbortRef.current = false;
+
+      if (chosenMode === 'datachannel') {
         sentFileIdRef.current = partnerOnline ? fileId : null;
         void sendFileViaDataChannel(file, fileId);
-      } else {
+      } else if (chosenMode === 'mediastream') {
         sentFileIdRef.current = fileId;
-        window.setTimeout(() => void startLiveMediaStream(file), 200);
+        window.setTimeout(() => void startLiveMediaStream(file), 150);
       }
     },
     [partnerOnline, refreshIceConfig, revokeCurrentObjectUrl, sendFileViaDataChannel, socket, startLiveMediaStream],

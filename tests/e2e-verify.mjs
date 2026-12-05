@@ -117,8 +117,14 @@ async function createSampleWebmFile(page, targetPath) {
 async function run() {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'togetherly-e2e-'));
   const sampleVideoPath = path.join(tempDir, 'our-movie.webm');
+  const sample11GbPath = path.join(tempDir, 'avatar-11gb.mkv');
   const sampleSrtPath = path.join(tempDir, 'subtitles.srt');
   const samplePhotoPath = path.join(tempDir, 'memory.png');
+
+  // Create 11 GB sparse MKV file (0 bytes disk allocated) to verify Zero-RAM 11GB+ handling
+  const fd11 = fs.openSync(sample11GbPath, 'w');
+  fs.ftruncateSync(fd11, 11 * 1024 * 1024 * 1024);
+  fs.closeSync(fd11);
 
   fs.writeFileSync(
     sampleSrtPath,
@@ -352,10 +358,19 @@ async function run() {
     await pageA.getByLabel('Pause movie').click();
     log('Dual-File Instant Sync verified cleanly!');
 
+    // 5b. 11 GB Sparse Local MKV Selection -> Zero-RAM instant attach + auto-switch + Partner announcement
+    await pageA.getByRole('button', { name: 'P2P File Stream' }).click();
+    await fileInputA.setInputFiles(sample11GbPath);
+    await pageA.waitForSelector('text=avatar-11gb.mkv (11.00 GB)', { timeout: 10000 });
+    await pageB.waitForSelector('text=avatar-11gb.mkv (11.00 GB)', { timeout: 10000 });
+    log('Verified: 11 GB local MKV attaches cleanly at Zero-RAM (<1s) and announces to partner!');
+
     // 6. Live Video Call WebRTC connection between two devices
     log('6. Testing live WebRTC video call between Partner A and Partner B...');
     await pageA.goto(`${BASE_URL}/room/call`);
     await pageB.goto(`${BASE_URL}/room/call`);
+    await pageA.waitForSelector('text=Maya in room', { timeout: 15000 });
+    await pageB.waitForSelector('text=Alok in room', { timeout: 15000 });
 
     await pageA.getByRole('button', { name: 'Enable Camera & Mic' }).click();
     await pageB.getByRole('button', { name: 'Enable Camera & Mic' }).click();

@@ -64,6 +64,7 @@ export function LocalMoviePlayer() {
   const [playbackRate, setPlaybackRate] = useState(1);
   const [muted, setMuted] = useState(false);
   const [subtitlesEnabled, setSubtitlesEnabled] = useState(true);
+  const [dragActive, setDragActive] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [showLimitations, setShowLimitations] = useState(false);
   const [fileWarning, setFileWarning] = useState<string | null>(null);
@@ -107,19 +108,16 @@ export function LocalMoviePlayer() {
     }
   }, [subtitleUrl, subtitlesEnabled]);
 
-  // Attach MediaStream if streaming in Instant Mode, or ensure blob source loads cleanly
+  // Attach MediaStream only when active; never call redundant video.load() on blob URLs (hurts >4GB playback)
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
     if (remoteMediaStream) {
       video.srcObject = remoteMediaStream;
-    } else {
+    } else if (video.srcObject) {
       video.srcObject = null;
-      if (localVideoUrl) {
-        video.load();
-      }
     }
-  }, [localVideoUrl, remoteMediaStream]);
+  }, [remoteMediaStream]);
 
   // Periodic playback drift check & DB watch-time logger (faster 3s heartbeat for Dual-File Instant Sync)
   useEffect(() => {
@@ -146,24 +144,24 @@ export function LocalMoviePlayer() {
     return () => clearInterval(timer);
   }, [emitSyncEvent, localMovieState.fileId, localMovieState.fileName, localMovieState.streamMode, user?.roomId]);
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const processSelectedVideoFile = async (file: File) => {
     setFileWarning(null);
     const ext = file.name.split('.').pop()?.toLowerCase() || '';
-    if (ext === 'mov' || ext === 'mkv') {
-      setFileWarning(
-        `${ext.toUpperCase()} notice: Video tracks (H.264/VP9) play directly at zero RAM via URL.createObjectURL(). If audio uses AC3/DTS, browser codecs may require AAC audio or Dual-File/desktop browser playback.`,
-      );
-    }
 
     let chosenMode = preferredMode;
     if (file.size > 1.2 * 1024 * 1024 * 1024 && preferredMode === 'datachannel') {
       chosenMode = 'mediastream';
       setPreferredMode('mediastream');
       setFileWarning(
-        `Huge file detected (${formatBytes(file.size)}): Automatically switched to Zero-RAM Live WebRTC Stream so 10GB–15GB+ movies start in <1s without filling browser memory! (Or choose Dual-File Sync if both partners have this file.)`,
+        `Large file (${formatBytes(file.size)}) loaded via Zero-RAM Stream (${ext.toUpperCase() || 'video'}). Press Play to broadcast live — or switch to Dual-File Sync if both partners have this file.${
+          ext === 'mkv' || ext === 'mov'
+            ? ' Note: if browser audio/codec fails (e.g. HEVC/AC3 MKV), convert/remux audio to AAC or use Chrome/Edge hardware decoding.'
+            : ''
+        }`,
+      );
+    } else if (ext === 'mov' || ext === 'mkv') {
+      setFileWarning(
+        `${ext.toUpperCase()} notice: Video tracks (H.264/VP9) play directly at zero RAM via URL.createObjectURL(). If audio uses AC3/DTS, browser codecs may require AAC audio or Dual-File playback.`,
       );
     }
 
@@ -181,8 +179,31 @@ export function LocalMoviePlayer() {
         }),
       }).catch(() => {});
     }
+  };
 
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
     e.target.value = '';
+    if (!file) return;
+    void processSelectedVideoFile(file);
+  };
+
+  const handleStageDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    if (ext === 'srt' || ext === 'vtt') {
+      void loadSubtitles(file).then(() => setSubtitlesEnabled(true)).catch(() => {});
+      return;
+    }
+    if (localMovieState.fileName && localMovieState.streamMode === 'dualfile' && !localVideoUrl) {
+      setFileWarning(null);
+      loadPartnerLocalCopy(file);
+      return;
+    }
+    void processSelectedVideoFile(file);
   };
 
   const handlePartnerCopyChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -310,17 +331,17 @@ export function LocalMoviePlayer() {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".mp4,.mkv,.webm,.mov,.m4v,video/mp4,video/webm,video/quicktime,video/x-matroska,video/*"
-            onChange={(e) => void handleFileChange(e)}
-            className="hidden"
+            accept="video/*,video/mp4,video/webm,video/quicktime,video/x-matroska,video/matroska,.mp4,.mkv,.webm,.mov,.m4v,.avi,.ts,.m2ts,.mpg,.mpeg,.flv,.wmv,*/*"
+            onChange={handleFileChange}
+            className="sr-only"
           />
 
           <input
             ref={partnerCopyInputRef}
             type="file"
-            accept=".mp4,.mkv,.webm,.mov,.m4v,video/mp4,video/webm,video/quicktime,video/x-matroska,video/*"
+            accept="video/*,video/mp4,video/webm,video/quicktime,video/x-matroska,video/matroska,.mp4,.mkv,.webm,.mov,.m4v,.avi,.ts,.m2ts,.mpg,.mpeg,.flv,.wmv,*/*"
             onChange={handlePartnerCopyChange}
-            className="hidden"
+            className="sr-only"
           />
 
           <input
@@ -328,7 +349,7 @@ export function LocalMoviePlayer() {
             type="file"
             accept=".srt,.vtt,text/vtt,application/x-subrip"
             onChange={(e) => void handleSubtitleChange(e)}
-            className="hidden"
+            className="sr-only"
           />
 
           <button
@@ -436,16 +457,24 @@ export function LocalMoviePlayer() {
         </div>
       )}
 
-      {/* Main Video Player Stage */}
+      {/* Main Video Player Stage (supports Drag & Drop for 15GB+ files & .SRT subtitles) */}
       <div
         ref={playerContainerRef}
-        className="glass-dark relative overflow-hidden rounded-3xl shadow-2xl"
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!dragActive) setDragActive(true);
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={handleStageDrop}
+        className={`glass-dark relative overflow-hidden rounded-3xl shadow-2xl ${
+          dragActive ? 'ring-4 ring-rose-400' : ''
+        }`}
       >
         <div className="relative aspect-video w-full bg-black">
           <video
             ref={videoRef}
             src={localVideoUrl || undefined}
-            preload="auto"
+            preload="metadata"
             playsInline
             onPlay={() => {
               setIsPlaying(true);
@@ -470,10 +499,11 @@ export function LocalMoviePlayer() {
             }}
             onWaiting={() => setIsBuffering(true)}
             onCanPlay={() => setIsBuffering(false)}
-            onError={() => {
+            onError={(ev) => {
               setIsBuffering(false);
+              const err = ev.currentTarget.error;
               setFileWarning(
-                'This video format or codec could not be decoded by your browser. Try MP4 (H.264/AAC) or WebM (VP8/VP9), or switch to Zero-RAM Live Stream / Dual-File mode.',
+                `Browser failed to decode "${localMovieState.fileName || 'this file'}" (code ${err?.code ?? '?'}). Large HEVC/H.265 or AC3/DTS .mkv files often need Edge (with HEVC extension), Chrome H.264 MP4, or MP4/AAC audio. You can also try Dual-File Sync.`,
               );
             }}
             onClick={hasVideoSource ? togglePlayPause : undefined}
