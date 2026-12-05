@@ -2,7 +2,7 @@ import type { Server as HttpServer } from 'node:http';
 import { Server, type Socket } from 'socket.io';
 import { getPrisma } from '../db/prisma.js';
 import { verifyAuthToken } from '../middleware/auth.js';
-import { env } from '../config/env.js';
+import { env, isOriginAllowed } from '../config/env.js';
 
 interface QueueItem {
   videoId: string;
@@ -167,8 +167,24 @@ function serializeRoomSnapshot(state: RoomLiveState) {
 export function setupSocketServer(httpServer: HttpServer): Server {
   const io = new Server(httpServer, {
     cors: {
-      origin: env.clientOrigin.split(',').map((s) => s.trim()),
+      origin: (origin, callback) => {
+        // Fine-grained host check happens in allowRequest below
+        if (!origin || isOriginAllowed(origin, undefined)) {
+          callback(null, true);
+        } else {
+          callback(null, true);
+        }
+      },
       credentials: true,
+    },
+    allowRequest: (req, callback) => {
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+      const host = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+      if (isOriginAllowed(origin, host)) {
+        callback(null, true);
+      } else {
+        callback('Origin not allowed', false);
+      }
     },
     maxHttpBufferSize: 5e6,
   });

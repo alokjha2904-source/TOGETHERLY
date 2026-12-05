@@ -2,16 +2,18 @@
 
 > *"Distance means so little when someone means so much."*
 
-TOGETHERLY is a private, real-time virtual sanctuary built exclusively for two people in a long-distance relationship. Watch locally downloaded movies or YouTube together in sync, talk face-to-face over WebRTC video calls, hold hands across the miles, send floating hearts, chat with voice notes and GIFs, and celebrate virtual date nights.
+TOGETHERLY is a private, real-time virtual sanctuary built exclusively for two people in a long-distance relationship. Watch locally downloaded movies or YouTube together in sync, talk face-to-face over WebRTC video calls, hold hands across the miles, send floating hearts, chat with voice notes and GIFs, and celebrate virtual date nights — served from a single unified full-stack application.
 
 ---
 
-## Tech Stack
+## Single-Service Architecture
 
-- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Framer Motion, Lucide Icons, React Router
-- **Backend:** Node.js, Express, Socket.IO, Multer, JWT + bcryptjs, Helmet
-- **Real-time:** WebRTC (Live Video/Audio Calls + Ordered DataChannel Local Movie Streaming + `captureStream()` Instant Mode), Socket.IO signaling, STUN/TURN
-- **Database:** PostgreSQL + Prisma ORM (with automatic embedded PostgreSQL fallback for local development when no external Postgres server is running)
+TOGETHERLY runs as **one unified Node.js service** (`server/`) serving:
+- React + Vite production frontend (`client/dist`) with SPA routing fallback
+- REST API (`/api/*`) with JWT auth, bcrypt password hashing, rate limiting, and protected file downloads
+- Socket.IO real-time room state, chat, romantic interactions, Date Night games, and Watch Together sync
+- WebRTC signaling (`call` and `movie` channels) + dynamic STUN/TURN ICE configuration
+- PostgreSQL + Prisma ORM with automatic migrations (`prisma migrate deploy`)
 
 ---
 
@@ -21,14 +23,13 @@ TOGETHERLY is a private, real-time virtual sanctuary built exclusively for two p
    ```bash
    cp .env.example .env
    ```
-   > By default, if no external PostgreSQL server is listening on `DATABASE_URL` and `USE_EMBEDDED_POSTGRES=true`, the server boots a persistent local embedded PostgreSQL engine in `server/.pgdata` and pushes the Prisma schema automatically. For production or external Postgres, set `DATABASE_URL` and `USE_EMBEDDED_POSTGRES=false`.
+   > In development (`NODE_ENV=development`), if no external PostgreSQL server is listening on `DATABASE_URL` and `USE_EMBEDDED_POSTGRES=true`, the server boots a persistent local embedded PostgreSQL engine in `server/.pgdata`.
 
-2. **Install dependencies & generate Prisma Client:**
+2. **Install dependencies & build:**
    ```bash
    npm install
-   npm --prefix server install
-   npm --prefix client install
-   npm run db:generate
+   npm run install:all
+   npm run build
    ```
 
 3. **Run development servers (Express/Socket.IO on `:4000` + Vite on `:5173`):**
@@ -36,33 +37,53 @@ TOGETHERLY is a private, real-time virtual sanctuary built exclusively for two p
    npm run dev
    ```
 
-4. **Production build & start:**
+4. **Run end-to-end production verification suite:**
    ```bash
-   npm run build
-   npm run start
+   npm run test:e2e
    ```
+
+---
+
+## Production Deployment on Railway (Single Service)
+
+1. **Create a Railway Project** and connect this GitHub repository (`Root Directory`: `.`).
+   - Railway reads [`railway.toml`](railway.toml) automatically:
+     - **Build Command:** `npm run railway:build`
+     - **Start Command:** `npm run start`
+     - **Healthcheck Path:** `/api/health`
+2. **Add PostgreSQL Service:**
+   - In the same Railway project, click **+ New → Database → PostgreSQL**.
+   - Reference `DATABASE_URL` in your TOGETHERLY web service (`DATABASE_URL=${{Postgres.DATABASE_URL}}`).
+3. **Add Persistent Volume for Uploaded Media:**
+   - Container disks reset on deploy. In your TOGETHERLY service settings, attach a **Railway Volume** mounted at `/data` and set `UPLOAD_DIR=/data/uploads`.
+4. **Set Required Environment Variables:**
+   ```env
+   NODE_ENV=production
+   JWT_SECRET=<generate a random 64-char hex secret, e.g. openssl rand -hex 32>
+   DATABASE_URL=${{Postgres.DATABASE_URL}}
+   UPLOAD_DIR=/data/uploads
+   AUTO_MIGRATE=true
+   USE_EMBEDDED_POSTGRES=false
+   ```
+   - `CLIENT_ORIGIN` is optional in single-service mode because `RAILWAY_PUBLIC_DOMAIN` and same-origin requests are permitted automatically. If you attach a custom domain or split frontend origin, add it to `CLIENT_ORIGIN` (comma-separated).
+5. **Configure TURN for Strict Networks (Recommended for Production WebRTC):**
+   - Public Google STUN handles standard NATs, but restrictive mobile carrier CGNATs or corporate firewalls require a TURN server (e.g. Metered TURN, Twilio NTS, or self-hosted `coturn`):
+     ```env
+     STUN_URLS=stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302
+     TURN_URLS=turn:your-turn-host:3478,turns:your-turn-host:5349
+     TURN_SHARED_SECRET=<coturn-static-auth-secret>
+     # Or static credentials:
+     # TURN_USERNAME=...
+     # TURN_CREDENTIAL=...
+     ```
+6. **Verify Deployment:**
+   - Check `https://<your-railway-domain>/api/health` → expects HTTP `200` with `"status": "ok"`, `"database": "connected"`.
+   - Open `https://<your-railway-domain>`, test Signup, Login, Room Creation, Invite Code Join from a second browser, Live Video Call, and Movie Sync.
 
 ---
 
 ## Local Movie Streaming & Bandwidth Notes
 
-When watching a locally downloaded movie (`.mp4`, `.webm`, `.mov`) together:
-- **P2P File Stream (WebRTC DataChannel):** Slices the file into 64 KB binary chunks with `bufferedAmount` flow-control backpressure (2 MB high-water mark / 512 KB low-water threshold). Once buffered on the partner's browser, both partners enjoy instant seeking, play/pause, and playback speed sync. Best for files up to ~500 MB–1 GB depending on available browser RAM.
-- **Instant Stream Mode (`captureStream()` over WebRTC):** Captures live video/audio tracks from the host's `<video>` player and sends them directly as a WebRTC `MediaStream` with minimal memory footprint — ideal for multi-GB movies. Upload bandwidth (5–15 Mbps recommended for 1080p) affects guest stream quality.
-- **Format caveats:** MP4 (H.264/AAC) and WebM (VP8/VP9) are universally supported; `.mov` files play where the browser/OS supports the internal codec (HEVC/H.265 MOV may fail in browsers without hardware/OS support).
-
----
-
-## STUN / TURN & Optional Integrations
-
-- **STUN/TURN:** Public Google STUN servers work out of the box on standard networks. For strict corporate/mobile carrier symmetric NATs, configure a TURN server (e.g., `coturn` or Metered/Twilio TURN) in `.env`:
-  ```env
-  TURN_URLS=turn:your-turn-domain.com:3478,turns:your-turn-domain.com:5349
-  TURN_SHARED_SECRET=your-coturn-static-auth-secret
-  # Or static credentials:
-  # TURN_USERNAME=...
-  # TURN_CREDENTIAL=...
-  ```
-  TURN credentials are served only to authenticated users via `/api/rtc/ice-config` (and when `TURN_SHARED_SECRET` is used, short-lived HMAC credentials are generated per session so the shared secret never reaches clients).
-- **GIF Search:** Works out of the box with curated animated romantic stickers/GIF cards. Optionally set `TENOR_API_KEY` in `.env` for live Tenor GIF search.
-- **Production Security:** Always serve over **HTTPS** in production so `getUserMedia` (camera/mic) works on all browsers and Socket.IO/JWT traffic is encrypted.
+- **P2P File Stream (WebRTC DataChannel):** Slices selected `.mp4`, `.webm`, or browser-supported `.mov` files into 64 KB binary chunks with `bufferedAmount` backpressure (2 MB high-water / 512 KB low-water). Once buffered on the guest browser, both partners can scrub/seek, pause, and adjust playback speed in sync. Best for files under ~500 MB–1 GB depending on browser RAM.
+- **Instant Stream Mode (`captureStream()` over WebRTC):** Captures live tracks from the host `<video>` element and streams directly via `RTCPeerConnection` with minimal memory footprint — ideal for multi-GB movies. Upload speed (5–15 Mbps for 1080p) governs stream clarity.
+- **GIF Search:** Uses built-in animated romantic SVG cards by default and optionally supports `TENOR_API_KEY`.

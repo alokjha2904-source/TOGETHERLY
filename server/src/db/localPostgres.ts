@@ -4,16 +4,19 @@ import fs from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import EmbeddedPostgres from 'embedded-postgres';
 import { env } from '../config/env.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverRoot = path.resolve(__dirname, '../..');
 
-let embeddedPg: EmbeddedPostgres | null = null;
+interface EmbeddedPgHandle {
+  stop: () => Promise<void>;
+}
 
-function isTcpReachable(host: string, port: number, timeoutMs = 1200): Promise<boolean> {
+let embeddedPg: EmbeddedPgHandle | null = null;
+
+function isTcpReachable(host: string, port: number, timeoutMs = 1500): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = new net.Socket();
     let settled = false;
@@ -45,12 +48,12 @@ function parseHostPort(dbUrl: string): { host: string; port: number; dbName: str
   }
 }
 
-async function pushPrismaSchema(databaseUrl: string): Promise<void> {
+async function runPrismaCommand(args: string[], databaseUrl: string): Promise<void> {
   const prismaEntry = path.resolve(serverRoot, 'node_modules', 'prisma', 'build', 'index.js');
   const schemaPath = path.resolve(serverRoot, 'prisma', 'schema.prisma');
   await execFileAsync(
     process.execPath,
-    [prismaEntry, 'db', 'push', '--skip-generate', '--schema', schemaPath],
+    [prismaEntry, ...args, '--schema', schemaPath],
     {
       cwd: serverRoot,
       env: { ...process.env, DATABASE_URL: databaseUrl },
@@ -58,23 +61,52 @@ async function pushPrismaSchema(databaseUrl: string): Promise<void> {
   );
 }
 
+async function deployOrPushExternalSchema(databaseUrl: string): Promise<void> {
+  if (!env.autoMigrate) return;
+  const migrationsDir = path.resolve(serverRoot, 'prisma', 'migrations');
+  const hasMigrations =
+    fs.existsSync(migrationsDir) &&
+    fs.readdirSync(migrationsDir).some((entry) => fs.statSync(path.join(migrationsDir, entry)).isDirectory());
+
+  if (hasMigrations) {
+    await runPrismaCommand(['migrate', 'deploy'], databaseUrl);
+    console.log('[DB] Prisma migrations verified / applied.');
+  } else {
+    await runPrismaCommand(['db', 'push', '--skip-generate'], databaseUrl);
+    console.log('[DB] Prisma schema synchronized.');
+  }
+}
+
 /**
- * Connects to the configured PostgreSQL database, or starts a local embedded PostgreSQL
- * runtime in development if no external Postgres is listening and USE_EMBEDDED_POSTGRES is enabled.
+ * Ensures PostgreSQL is ready and schema is migrated.
+ * - Production: always connects to DATABASE_URL (with retry for cloud DB warmup) and runs `prisma migrate deploy`.
+ * - Development: uses external DATABASE_URL if reachable, otherwise boots local embedded-postgres when enabled.
  */
 export async function ensureDatabaseReady(): Promise<{ mode: 'external' | 'embedded'; url: string }> {
+  if (env.isProd || !env.useEmbeddedPostgres) {
+    process.env.DATABASE_URL = env.databaseUrl;
+    let lastErr: unknown;
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      try {
+        await deployOrPushExternalSchema(env.databaseUrl);
+        return { mode: 'external', url: env.databaseUrl };
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[DB] Connection/migration attempt ${attempt}/5 failed (${msg}), retrying in 2s...`);
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Failed to connect/migrate external PostgreSQL');
+  }
+
   const { host, port } = parseHostPort(env.databaseUrl);
   const externalUp = await isTcpReachable(host, port);
 
   if (externalUp) {
     process.env.DATABASE_URL = env.databaseUrl;
+    await deployOrPushExternalSchema(env.databaseUrl);
     return { mode: 'external', url: env.databaseUrl };
-  }
-
-  if (!env.useEmbeddedPostgres) {
-    throw new Error(
-      `PostgreSQL is not reachable at ${host}:${port} and USE_EMBEDDED_POSTGRES=false. Please start PostgreSQL or update DATABASE_URL.`,
-    );
   }
 
   const dataDir = path.resolve(serverRoot, '.pgdata');
@@ -83,15 +115,14 @@ export async function ensureDatabaseReady(): Promise<{ mode: 'external' | 'embed
 
   const alreadyListening = await isTcpReachable('127.0.0.1', pgPort);
   if (!alreadyListening) {
+    const { default: EmbeddedPostgres } = await import('embedded-postgres');
     const pg = new EmbeddedPostgres({
       databaseDir: dataDir,
       user: 'postgres',
       password: 'postgres',
       port: pgPort,
       persistent: true,
-      onLog: () => {
-        // Suppress verbose postgres startup noise
-      },
+      onLog: () => {},
       onError: (err) => {
         console.error('[EmbeddedPostgres]', err);
       },
@@ -112,7 +143,7 @@ export async function ensureDatabaseReady(): Promise<{ mode: 'external' | 'embed
   }
 
   process.env.DATABASE_URL = embeddedUrl;
-  await pushPrismaSchema(embeddedUrl);
+  await runPrismaCommand(['db', 'push', '--skip-generate'], embeddedUrl);
   console.log(`[DB] Local embedded PostgreSQL ready on port ${pgPort}`);
   return { mode: 'embedded', url: embeddedUrl };
 }

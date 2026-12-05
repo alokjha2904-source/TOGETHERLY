@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { getPrisma } from '../db/prisma.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
-import { imageUpload } from '../middleware/upload.js';
+import { deleteUploadedFileByUrl, imageUpload } from '../middleware/upload.js';
 
 const router = Router();
 
@@ -124,6 +124,7 @@ router.delete('/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
     }
 
     await prisma.memory.delete({ where: { id: existing.id } });
+    deleteUploadedFileByUrl(existing.imageUrl);
     res.json({ ok: true });
   } catch (err) {
     console.error('[Memories Delete]', err);

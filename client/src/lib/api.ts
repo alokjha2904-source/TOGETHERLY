@@ -1,5 +1,8 @@
 const TOKEN_KEY = 'togetherly_jwt_token';
 
+// Empty string uses the current origin (recommended for unified single-service deployment)
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
@@ -17,10 +20,11 @@ export function withAuthUrl(url: string | null | undefined): string {
   if (url.startsWith('data:') || url.startsWith('http://') || url.startsWith('https://')) {
     return url;
   }
+  const full = `${API_BASE_URL}${url}`;
   const token = getStoredToken();
-  if (!token) return url;
-  const separator = url.includes('?') ? '&' : '?';
-  return `${url}${separator}token=${encodeURIComponent(token)}`;
+  if (!token) return full;
+  const separator = full.includes('?') ? '&' : '?';
+  return `${full}${separator}token=${encodeURIComponent(token)}`;
 }
 
 export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -34,7 +38,8 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(path, {
+  const target = path.startsWith('http') ? path : `${API_BASE_URL}${path}`;
+  const res = await fetch(target, {
     ...options,
     headers,
   });

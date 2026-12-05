@@ -7,7 +7,7 @@ import {
   signAuthToken,
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
-import { imageUpload } from '../middleware/upload.js';
+import { deleteUploadedFileByUrl, imageUpload } from '../middleware/upload.js';
 
 const router = Router();
 
@@ -188,11 +188,19 @@ router.post('/avatar', requireAuth, imageUpload.single('file'), async (req: Auth
 
     const avatarUrl = `/api/uploads/images/${req.file.filename}`;
     const prisma = getPrisma();
+    const existing = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: { avatarUrl: true },
+    });
     const user = await prisma.user.update({
       where: { id: req.user!.id },
       data: { avatarUrl },
       select: USER_PUBLIC_SELECT,
     });
+
+    if (existing?.avatarUrl && existing.avatarUrl !== avatarUrl) {
+      deleteUploadedFileByUrl(existing.avatarUrl);
+    }
 
     res.json({ user, avatarUrl });
   } catch (err) {

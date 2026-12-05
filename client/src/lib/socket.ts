@@ -1,5 +1,5 @@
 import { io, type Socket } from 'socket.io-client';
-import { getStoredToken } from './api';
+import { API_BASE_URL, getStoredToken } from './api';
 
 let socketInstance: Socket | null = null;
 let currentToken: string | null = null;
@@ -22,7 +22,7 @@ export function connectSocket(token?: string): Socket {
   }
 
   currentToken = authToken;
-  socketInstance = io({
+  socketInstance = io(API_BASE_URL || undefined, {
     auth: { token: authToken },
     transports: ['websocket', 'polling'],
     reconnection: true,

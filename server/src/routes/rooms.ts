@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { getPrisma } from '../db/prisma.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
+import { deleteUploadedFileByUrl } from '../middleware/upload.js';
 import { generateInviteCode } from '../utils/inviteCode.js';
 
 const router = Router();
@@ -158,7 +159,7 @@ router.post('/join', requireAuth, async (req: AuthenticatedRequest, res) => {
         include: { members: { select: MEMBER_SELECT } },
       });
       return { status: 200 as const, room: updatedRoom };
-    });
+    }, { isolationLevel: 'Serializable' });
 
     if ('error' in result) {
       res.status(result.status).json({ error: result.error });
@@ -251,7 +252,7 @@ router.post('/leave', requireAuth, async (req: AuthenticatedRequest, res) => {
     }
 
     const roomId = user.roomId;
-    await prisma.$transaction(async (tx) => {
+    const filesToDelete = await prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: req.user!.id },
         data: { roomId: null },
@@ -259,10 +260,20 @@ router.post('/leave', requireAuth, async (req: AuthenticatedRequest, res) => {
 
       const remaining = await tx.user.count({ where: { roomId } });
       if (remaining === 0) {
+        const [memories, messages] = await Promise.all([
+          tx.memory.findMany({ where: { roomId }, select: { imageUrl: true } }),
+          tx.message.findMany({ where: { roomId, mediaUrl: { not: null } }, select: { mediaUrl: true } }),
+        ]);
         await tx.room.delete({ where: { id: roomId } });
+        return [
+          ...memories.map((m) => m.imageUrl),
+          ...messages.map((m) => m.mediaUrl),
+        ];
       }
+      return [] as Array<string | null>;
     });
 
+    filesToDelete.forEach((url) => deleteUploadedFileByUrl(url));
     res.json({ ok: true });
   } catch (err) {
     console.error('[Leave Room]', err);

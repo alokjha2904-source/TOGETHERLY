@@ -7,15 +7,71 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
-const devFallbackSecret = crypto.createHash('sha256').update('togetherly-local-dev-secret-change-in-prod').digest('hex');
+const isProd = process.env.NODE_ENV === 'production';
+const PLACEHOLDER_SECRET = 'replace-with-a-strong-random-64-char-secret';
+const devFallbackSecret = crypto
+  .createHash('sha256')
+  .update('togetherly-local-dev-secret-change-in-prod')
+  .digest('hex');
+
+function resolveJwtSecret(): string {
+  const configured = process.env.JWT_SECRET?.trim();
+  if (isProd) {
+    if (!configured || configured === PLACEHOLDER_SECRET || configured.length < 32) {
+      throw new Error(
+        '[Config Error] JWT_SECRET must be set to a strong random string (>= 32 characters) in production.',
+      );
+    }
+    return configured;
+  }
+  return configured || devFallbackSecret;
+}
+
+function resolveDatabaseUrl(): string {
+  const configured = process.env.DATABASE_URL?.trim();
+  if (isProd && !configured) {
+    throw new Error(
+      '[Config Error] DATABASE_URL is required in production (connect Railway PostgreSQL or provide a PostgreSQL URL).',
+    );
+  }
+  return configured || 'postgresql://postgres:postgres@localhost:5432/togetherly?schema=public';
+}
+
+function buildAllowedOrigins(): string[] {
+  const origins = new Set<string>();
+  const raw = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+  raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .forEach((o) => origins.add(o));
+
+  if (process.env.RAILWAY_PUBLIC_DOMAIN) {
+    const domain = process.env.RAILWAY_PUBLIC_DOMAIN.trim();
+    if (domain) {
+      origins.add(`https://${domain}`);
+      origins.add(`http://${domain}`);
+    }
+  }
+  if (process.env.RENDER_EXTERNAL_URL) {
+    origins.add(process.env.RENDER_EXTERNAL_URL.trim());
+  }
+  return Array.from(origins);
+}
+
+const defaultUploadDir = path.resolve(__dirname, '../../uploads');
 
 export const env = {
   port: Number(process.env.PORT || 4000),
+  isProd,
   clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
-  jwtSecret: process.env.JWT_SECRET || devFallbackSecret,
-  databaseUrl: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/togetherly?schema=public',
-  useEmbeddedPostgres: process.env.USE_EMBEDDED_POSTGRES !== 'false',
+  allowedOrigins: buildAllowedOrigins(),
+  jwtSecret: resolveJwtSecret(),
+  databaseUrl: resolveDatabaseUrl(),
+  useEmbeddedPostgres: !isProd && process.env.USE_EMBEDDED_POSTGRES !== 'false',
   embeddedPgPort: Number(process.env.EMBEDDED_PG_PORT || 54329),
+  autoMigrate: process.env.AUTO_MIGRATE !== 'false',
+  uploadDir: process.env.UPLOAD_DIR ? path.resolve(process.env.UPLOAD_DIR) : defaultUploadDir,
   stunUrls: (process.env.STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302')
     .split(',')
     .map((s) => s.trim())
@@ -28,8 +84,31 @@ export const env = {
   turnCredential: process.env.TURN_CREDENTIAL || '',
   turnSharedSecret: process.env.TURN_SHARED_SECRET || '',
   tenorApiKey: process.env.TENOR_API_KEY || '',
-  isProd: process.env.NODE_ENV === 'production',
 };
+
+/**
+ * Validates incoming request Origin for both Express CORS and Socket.IO handshakes.
+ * Automatically permits same-origin requests (required for single-service Railway/Render deploys)
+ * and configured CLIENT_ORIGIN / RAILWAY_PUBLIC_DOMAIN entries.
+ */
+export function isOriginAllowed(origin: string | undefined, requestHost: string | undefined): boolean {
+  if (!origin) return true;
+  if (env.allowedOrigins.includes(origin)) return true;
+
+  try {
+    const parsedOrigin = new URL(origin);
+    if (requestHost && parsedOrigin.host.toLowerCase() === requestHost.toLowerCase()) {
+      return true;
+    }
+    if (!env.isProd && (parsedOrigin.hostname === 'localhost' || parsedOrigin.hostname === '127.0.0.1')) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
+}
 
 export interface IceServerConfig {
   urls: string | string[];

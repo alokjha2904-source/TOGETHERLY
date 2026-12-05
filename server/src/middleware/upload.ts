@@ -1,11 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import multer from 'multer';
+import { env } from '../config/env.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const UPLOADS_ROOT = path.resolve(__dirname, '../../uploads');
+export const UPLOADS_ROOT = env.uploadDir;
 
 if (!fs.existsSync(UPLOADS_ROOT)) {
   fs.mkdirSync(UPLOADS_ROOT, { recursive: true });
@@ -79,3 +78,25 @@ export const chatMediaUpload = multer({
     }
   },
 });
+
+/**
+ * Safely deletes a previously uploaded file inside UPLOADS_ROOT given its API URL (/api/uploads/<folder>/<file>).
+ */
+export function deleteUploadedFileByUrl(mediaUrl: string | null | undefined): void {
+  if (!mediaUrl || !mediaUrl.startsWith('/api/uploads/')) return;
+  const parts = mediaUrl.replace('/api/uploads/', '').split('/');
+  if (parts.length !== 2) return;
+  const [folder, filename] = parts;
+  if (!['images', 'chat'].includes(folder)) return;
+  const safeName = path.basename(filename);
+  if (safeName !== filename) return;
+
+  const target = path.join(UPLOADS_ROOT, folder, safeName);
+  try {
+    if (fs.existsSync(target)) {
+      fs.unlinkSync(target);
+    }
+  } catch {
+    // Non-fatal cleanup error
+  }
+}
