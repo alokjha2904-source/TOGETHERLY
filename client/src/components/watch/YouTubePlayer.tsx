@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Headphones,
   ListMusic,
   Pause,
   Play,
   Plus,
   SkipForward,
   Trash2,
+  Volume2,
   Youtube,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -24,7 +26,16 @@ function formatSec(sec: number): string {
 
 export function YouTubePlayer() {
   const { user } = useAuth();
-  const { socket, youtubeState, serverClockOffsetMs } = useRoom();
+  const {
+    socket,
+    youtubeState,
+    serverClockOffsetMs,
+    movieVolume,
+    setMovieVolume,
+    callVolume,
+    setCallVolume,
+    call,
+  } = useRoom();
 
   const [urlInput, setUrlInput] = useState('');
   const [loadingMeta, setLoadingMeta] = useState(false);
@@ -88,6 +99,7 @@ export function YouTubePlayer() {
             onReady: (ev) => {
               if (!active) return;
               setPlayerReady(true);
+              ev.target.setVolume(Math.round(movieVolume * 100));
               if (youtubeState.videoId) {
                 currentLoadedVideoRef.current = youtubeState.videoId;
                 setDuration(ev.target.getDuration() || 0);
@@ -183,6 +195,12 @@ export function YouTubePlayer() {
       player.pauseVideo();
     }
   }, [playerReady, serverClockOffsetMs, user?.id, youtubeState]);
+
+  useEffect(() => {
+    if (playerReady && ytPlayerRef.current) {
+      ytPlayerRef.current.setVolume(Math.round(movieVolume * 100));
+    }
+  }, [movieVolume, playerReady]);
 
   // Poll UI clock & periodic watch log
   useEffect(() => {
@@ -394,8 +412,8 @@ export function YouTubePlayer() {
               <span className="w-10 text-xs text-rose-200">{formatSec(duration)}</span>
             </div>
 
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   disabled={!youtubeState.videoId}
@@ -414,6 +432,39 @@ export function YouTubePlayer() {
                   <SkipForward className="h-3.5 w-3.5" />
                   Next
                 </button>
+
+                {/* Audio Mixer */}
+                <div className="flex flex-wrap items-center gap-2.5 rounded-2xl bg-white/10 px-3 py-1">
+                  <div className="flex items-center gap-1">
+                    <Volume2 className="h-3.5 w-3.5 text-rose-200" />
+                    <span className="text-[10px] font-semibold uppercase text-rose-200">Video</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={movieVolume}
+                      onChange={(e) => setMovieVolume(Number(e.target.value))}
+                      className="w-14 accent-rose-400"
+                      aria-label="YouTube video volume"
+                    />
+                  </div>
+                  <div className="h-3.5 w-px bg-white/20" />
+                  <div className="flex items-center gap-1">
+                    <Headphones className={`h-3.5 w-3.5 ${call.status === 'connected' ? 'text-emerald-400' : 'text-rose-200/70'}`} />
+                    <span className="text-[10px] font-semibold uppercase text-rose-200">Call</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={callVolume}
+                      onChange={(e) => setCallVolume(Number(e.target.value))}
+                      className="w-14 accent-emerald-400"
+                      aria-label="Partner call audio volume"
+                    />
+                  </div>
+                </div>
               </div>
 
               <select

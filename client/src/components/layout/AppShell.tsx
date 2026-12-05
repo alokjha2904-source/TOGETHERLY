@@ -24,12 +24,13 @@ import { FloatingVideoWindows } from '../call/FloatingVideoWindows';
 import { HeartBurstOverlay } from '../romantic/HeartBurstOverlay';
 import { HandHoldingModal } from '../romantic/HandHoldingModal';
 import { InstallAppBanner } from '../pwa/InstallAppBanner';
-import { Music2, Gamepad2 } from 'lucide-react';
+import { Music2, Gamepad2, Globe } from 'lucide-react';
 
 const NAV_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/room', label: 'Watch Room', icon: Tv },
   { to: '/room/movie', label: 'Movies', icon: Film },
+  { to: '/room/online', label: 'Any URL', icon: Globe },
   { to: '/room/youtube', label: 'YouTube', icon: Youtube },
   { to: '/room/call', label: 'Video Call', icon: Video },
   { to: '/room/music', label: 'Music', icon: Music2 },

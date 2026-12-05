@@ -110,10 +110,31 @@ export interface LocalMovieWatchState {
   mimeType: string | null;
   duration: number;
   hostUserId: string | null;
-  streamMode: 'datachannel' | 'mediastream';
+  streamMode: 'datachannel' | 'mediastream' | 'dualfile';
+  subtitleName?: string | null;
+  subtitleVtt?: string | null;
   isPlaying: boolean;
   currentTime: number;
   playbackRate: number;
+  serverTimestamp: number;
+  updatedBy: string | null;
+}
+
+export interface OnlineWatchState {
+  sourceUrl: string | null;
+  resolvedUrl: string | null;
+  provider: 'youtube' | 'vimeo' | 'dailymotion' | 'twitch' | 'hls' | 'html5' | 'webpage';
+  streamType: 'embed-api' | 'hls' | 'html5' | 'webpage';
+  videoId: string | null;
+  channelName: string | null;
+  title: string | null;
+  posterUrl: string | null;
+  iframeLikelyBlocked: boolean;
+  note: string | null;
+  isPlaying: boolean;
+  currentTime: number;
+  playbackRate: number;
+  countdownTargetAt: number | null;
   serverTimestamp: number;
   updatedBy: string | null;
 }

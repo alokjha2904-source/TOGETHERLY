@@ -117,7 +117,13 @@ async function createSampleWebmFile(page, targetPath) {
 async function run() {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'togetherly-e2e-'));
   const sampleVideoPath = path.join(tempDir, 'our-movie.webm');
+  const sampleSrtPath = path.join(tempDir, 'subtitles.srt');
   const samplePhotoPath = path.join(tempDir, 'memory.png');
+
+  fs.writeFileSync(
+    sampleSrtPath,
+    '1\n00:00:00,000 --> 00:00:05,000\nTogetherly synced subtitles ❤️\n',
+  );
 
   // 1x1 valid PNG bytes
   const pngBytes = Buffer.from(
@@ -272,13 +278,19 @@ async function run() {
     await pageB.waitForSelector('text=Alok sent you a heart');
     log('Real-time chat, read receipts, and heart burst verified across both sessions.');
 
-    // 5. Local Movie WebRTC DataChannel Streaming + Play/Pause/Seek Sync
-    log('5. Testing local movie WebRTC DataChannel transfer & playback synchronization...');
-    const fileInputA = pageA.locator('input[type="file"][accept*="video/webm"]');
+    // 5. Local Movie WebRTC DataChannel Streaming + Play/Pause/Seek Sync + SRT Subtitles + Dual-File Sync
+    log('5. Testing local movie WebRTC DataChannel transfer, subtitles, Dual-File sync & playback synchronization...');
+    const fileInputA = pageA.locator('input[type="file"][accept*="video/webm"]').first();
     await fileInputA.setInputFiles(sampleVideoPath);
 
     await pageA.waitForSelector('text=Transfer complete', { timeout: 20000 });
     await pageB.waitForSelector('text=synchronized playback ready', { timeout: 20000 });
+
+    // Load .srt subtitles on host -> verify WebVTT <track> syncs onto both partners
+    const subInputA = pageA.locator('input[type="file"][accept*=".srt"]');
+    await subInputA.setInputFiles(sampleSrtPath);
+    await pageA.waitForSelector('track[kind="subtitles"]', { state: 'attached', timeout: 10000 });
+    await pageB.waitForSelector('track[kind="subtitles"]', { state: 'attached', timeout: 10000 });
 
     const diag = await Promise.all([
       pageA.evaluate(() => {
@@ -321,7 +333,24 @@ async function run() {
       const v = document.querySelector('video[src^="blob:"]');
       return Boolean(v && Math.abs(v.currentTime - 1.2) < 0.7);
     }, null, { timeout: 10000 });
-    log('Local movie WebRTC DataChannel streaming + Play/Pause/Seek sync verified!');
+    log('Local movie WebRTC DataChannel streaming + Play/Pause/Seek + Subtitles sync verified!');
+
+    // Dual-File Instant Sync verification
+    await pageA.getByTestId('mode-dualfile-btn').click();
+    await fileInputA.setInputFiles(sampleVideoPath);
+    await pageB.waitForSelector('[data-testid="pick-partner-copy-btn"]', { timeout: 10000 });
+    await pageB.locator('input[type="file"][accept*="video/webm"]').nth(1).setInputFiles(sampleVideoPath);
+    await pageB.waitForFunction(() => {
+      const v = document.querySelector('video[src^="blob:"]');
+      return Boolean(v && v.readyState >= 1);
+    }, null, { timeout: 10000 });
+    await pageA.getByLabel('Play movie').click();
+    await pageB.waitForFunction(() => {
+      const v = document.querySelector('video[src^="blob:"]');
+      return Boolean(v && !v.paused);
+    }, null, { timeout: 10000 });
+    await pageA.getByLabel('Pause movie').click();
+    log('Dual-File Instant Sync verified cleanly!');
 
     // 6. Live Video Call WebRTC connection between two devices
     log('6. Testing live WebRTC video call between Partner A and Partner B...');
@@ -386,7 +415,39 @@ async function run() {
     await pageA.getByRole('button', { name: /Tic-Tac-Toe Glow/i }).click();
     await pageB.getByRole('button', { name: /Tic-Tac-Toe Glow/i }).click();
     await pageA.waitForSelector('text=Tic-Tac-Toe Glow', { timeout: 10000 });
-    log('Verified: Minimized call audio stays alive across Music Lounge & Couple UNO / Tic-Tac-Toe!');
+
+    // Audio Mixer test on Mini Call Bubble + Universal Online URL Watch Party
+    await pageA.getByTestId('mini-mixer-toggle').click();
+    await pageA.waitForSelector('[data-testid="floating-audio-mixer"]', { timeout: 5000 });
+    await pageA.getByLabel('Floating mixer partner call volume').fill('0.4');
+    await pageA.waitForFunction(() => {
+      const aud = document.querySelector('audio[data-persistent-call-audio="true"]');
+      return Boolean(aud && Math.abs(aud.volume - 0.4) < 0.05);
+    }, null, { timeout: 5000 });
+
+    // Verify SSRF block on resolve-url
+    const ssrfRes = await fetch(`${BASE_URL}/api/watch/resolve-url`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${regCJson.token}`,
+      },
+      body: JSON.stringify({ url: 'http://127.0.0.1:4099/api/health' }),
+    });
+    assert.equal(ssrfRes.status, 400, 'Expected resolve-url to reject loopback/private IP SSRF attempts');
+
+    await pageA.getByTestId('tab-online-url').click();
+    await pageB.getByTestId('tab-online-url').click();
+    await pageA.getByTestId('online-url-input').fill('https://vimeo.com/76979871');
+    await pageA.getByTestId('online-url-load-btn').click();
+    await pageB.waitForSelector('iframe[src*="player.vimeo.com/video/76979871"]', { timeout: 10000 });
+
+    await pageA.getByTestId('online-url-input').fill('https://twitch.tv/lofi');
+    await pageA.getByTestId('online-url-load-btn').click();
+    await pageB.waitForSelector('[data-testid="webpage-tap-sync-bar"]', { timeout: 10000 });
+    await pageA.getByRole('button', { name: /3-2-1 Play Together/i }).click();
+    await pageB.waitForSelector('[data-testid="countdown-sync-overlay"]', { timeout: 10000 });
+    log('Verified: Floating Audio Mixer, Online URL Watch Party (Vimeo + Twitch/Web Tap-Sync) & minimized call audio!');
 
     // 7. YouTube Watch Party queue sync + Date Night + Memories
     log('7. Testing YouTube Watch Party queue sync, Date Night & Memories...');

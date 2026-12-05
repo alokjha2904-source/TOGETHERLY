@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -8,9 +9,27 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const EmbeddedPostgres = require(path.resolve(process.cwd(), 'server/node_modules/embedded-postgres/dist/index.js')).default;
 
-const PORT = 4098;
-const PG_PORT = 54332;
-const BASE_URL = `http://127.0.0.1:${PORT}`;
+function getFreeIpv4Port(preferred) {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', () => {
+      const fallback = net.createServer();
+      fallback.unref();
+      fallback.on('error', reject);
+      fallback.listen(0, '127.0.0.1', () => {
+        const addr = fallback.address();
+        const port = typeof addr === 'object' && addr ? addr.port : 0;
+        fallback.close(() => resolve(port));
+      });
+    });
+    srv.listen(preferred, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : preferred;
+      srv.close(() => resolve(port));
+    });
+  });
+}
 
 function log(msg) {
   console.log(`[PROD TEST] ${msg}`);
@@ -34,6 +53,9 @@ async function waitForHealth(url, proc, timeoutMs = 45000) {
 }
 
 async function run() {
+  const PORT = await getFreeIpv4Port(4098);
+  const PG_PORT = await getFreeIpv4Port(54335);
+  const BASE_URL = `http://127.0.0.1:${PORT}`;
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'togetherly-prod-'));
   const pgDataDir = path.join(tempDir, 'pgdata');
   const uploadDir = path.join(tempDir, 'persistent-uploads');

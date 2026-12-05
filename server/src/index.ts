@@ -22,6 +22,7 @@ import youtubeRoutes from './routes/youtube.js';
 import uploadsRoutes from './routes/uploads.js';
 import streaksRoutes, { attachStreaksSocket } from './routes/streaks.js';
 import musicRoutes from './routes/music.js';
+import watchRoutes from './routes/watch.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -97,6 +98,7 @@ async function bootstrap() {
   app.use('/api/uploads', uploadsRoutes);
   app.use('/api/streaks', streaksRoutes);
   app.use('/api/music', musicRoutes);
+  app.use('/api/watch', watchRoutes);
 
   // Return JSON 404 for unknown API paths instead of falling through to SPA HTML
   app.use('/api', (_req, res) => {

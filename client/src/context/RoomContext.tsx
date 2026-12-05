@@ -13,6 +13,7 @@ import type {
   GamesSnapshot,
   LocalMovieWatchState,
   MusicLoungeState,
+  OnlineWatchState,
   PresenceMember,
   RomanticBurstEvent,
   RomanticKind,
@@ -47,10 +48,15 @@ interface RoomContextValue {
   presence: PresenceMember[];
   partner: PresenceMember | null;
   partnerOnline: boolean;
-  watchMode: 'local' | 'youtube';
-  setWatchMode: (mode: 'local' | 'youtube') => void;
+  watchMode: 'local' | 'youtube' | 'online';
+  setWatchMode: (mode: 'local' | 'youtube' | 'online') => void;
   youtubeState: YoutubeWatchState;
   localMovieState: LocalMovieWatchState;
+  onlineState: OnlineWatchState;
+  movieVolume: number;
+  setMovieVolume: (vol: number) => void;
+  callVolume: number;
+  setCallVolume: (vol: number) => void;
   musicLounge: MusicLoungeState;
   loungeVibes: LoungeVibeEvent[];
   games: GamesSnapshot | null;
@@ -104,9 +110,30 @@ const DEFAULT_LOCAL_STATE: LocalMovieWatchState = {
   duration: 0,
   hostUserId: null,
   streamMode: 'datachannel',
+  subtitleName: null,
+  subtitleVtt: null,
   isPlaying: false,
   currentTime: 0,
   playbackRate: 1,
+  serverTimestamp: Date.now(),
+  updatedBy: null,
+};
+
+const DEFAULT_ONLINE_STATE: OnlineWatchState = {
+  sourceUrl: null,
+  resolvedUrl: null,
+  provider: 'webpage',
+  streamType: 'webpage',
+  videoId: null,
+  channelName: null,
+  title: null,
+  posterUrl: null,
+  iframeLikelyBlocked: false,
+  note: null,
+  isPlaying: false,
+  currentTime: 0,
+  playbackRate: 1,
+  countdownTargetAt: null,
   serverTimestamp: Date.now(),
   updatedBy: null,
 };
@@ -189,9 +216,12 @@ export function RoomProvider({ children }: { children: React.ReactNode }) {
   const [socketConnected, setSocketConnected] = useState(false);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
   const [presence, setPresence] = useState<PresenceMember[]>([]);
-  const [watchMode, setWatchModeState] = useState<'local' | 'youtube'>('youtube');
+  const [watchMode, setWatchModeState] = useState<'local' | 'youtube' | 'online'>('youtube');
   const [youtubeState, setYoutubeState] = useState<YoutubeWatchState>(DEFAULT_YOUTUBE_STATE);
   const [localMovieState, setLocalMovieState] = useState<LocalMovieWatchState>(DEFAULT_LOCAL_STATE);
+  const [onlineState, setOnlineState] = useState<OnlineWatchState>(DEFAULT_ONLINE_STATE);
+  const [movieVolume, setMovieVolumeState] = useState(0.85);
+  const [callVolume, setCallVolumeState] = useState(1);
   const [musicLounge, setMusicLounge] = useState<MusicLoungeState>(DEFAULT_MUSIC_LOUNGE);
   const [loungeVibes, setLoungeVibes] = useState<LoungeVibeEvent[]>([]);
   const [games, setGames] = useState<GamesSnapshot | null>(null);
@@ -239,17 +269,36 @@ export function RoomProvider({ children }: { children: React.ReactNode }) {
     }
 
     audioEl.srcObject = stream;
+    audioEl.volume = Math.max(0, Math.min(1, callVolume));
+    audioEl.muted = callVolume <= 0.005;
     void audioEl.play().catch(() => {});
 
     const handleAddTrack = () => {
       audioEl.srcObject = stream;
+      audioEl.volume = Math.max(0, Math.min(1, callVolume));
+      audioEl.muted = callVolume <= 0.005;
       void audioEl.play().catch(() => {});
     };
     stream.addEventListener('addtrack', handleAddTrack);
     return () => {
       stream.removeEventListener('addtrack', handleAddTrack);
     };
-  }, [call.remoteStream]);
+  }, [call.remoteStream, callVolume]);
+
+  useEffect(() => {
+    const audioEl = remoteAudioRef.current;
+    if (!audioEl) return;
+    audioEl.volume = Math.max(0, Math.min(1, callVolume));
+    audioEl.muted = callVolume <= 0.005;
+  }, [callVolume]);
+
+  const setMovieVolume = useCallback((vol: number) => {
+    setMovieVolumeState(Math.max(0, Math.min(1, vol)));
+  }, []);
+
+  const setCallVolume = useCallback((vol: number) => {
+    setCallVolumeState(Math.max(0, Math.min(1, vol)));
+  }, []);
 
   const remoteAudioLevel = useStreamAudioLevel(call.remoteStream, Boolean(call.remoteStream));
   const localAudioLevel = useStreamAudioLevel(call.localStream, call.micOn);
@@ -322,7 +371,12 @@ export function RoomProvider({ children }: { children: React.ReactNode }) {
 
     const onSnapshot = (snap: {
       presence: PresenceMember[];
-      watch: { mode: 'local' | 'youtube'; youtube: YoutubeWatchState; local: LocalMovieWatchState };
+      watch: {
+        mode: 'local' | 'youtube' | 'online';
+        youtube: YoutubeWatchState;
+        local: LocalMovieWatchState;
+        online?: OnlineWatchState;
+      };
       musicLounge?: MusicLoungeState;
       games?: GamesSnapshot;
       dateNight: {
@@ -339,6 +393,7 @@ export function RoomProvider({ children }: { children: React.ReactNode }) {
       setWatchModeState(snap.watch.mode);
       setYoutubeState(snap.watch.youtube);
       setLocalMovieState(snap.watch.local);
+      if (snap.watch.online) setOnlineState(snap.watch.online);
       if (snap.musicLounge) setMusicLounge(snap.musicLounge);
       if (snap.games) setGames(snap.games);
       setHandHold(snap.dateNight.handHold);
@@ -361,7 +416,7 @@ export function RoomProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    const onWatchMode = (payload: { mode: 'local' | 'youtube' }) => setWatchModeState(payload.mode);
+    const onWatchMode = (payload: { mode: 'local' | 'youtube' | 'online' }) => setWatchModeState(payload.mode);
     const onYoutubeLoaded = (yt: YoutubeWatchState) => {
       setWatchModeState('youtube');
       setYoutubeState(yt);
@@ -376,6 +431,19 @@ export function RoomProvider({ children }: { children: React.ReactNode }) {
       setLocalMovieState(localState);
     };
     const onLocalSync = (localState: LocalMovieWatchState) => setLocalMovieState(localState);
+    const onLocalSubtitles = (payload: { subtitleName: string | null; subtitleVtt: string | null }) => {
+      setLocalMovieState((prev) => ({
+        ...prev,
+        subtitleName: payload.subtitleName,
+        subtitleVtt: payload.subtitleVtt,
+      }));
+    };
+
+    const onOnlineLoaded = (online: OnlineWatchState) => {
+      setWatchModeState('online');
+      setOnlineState(online);
+    };
+    const onOnlineSync = (online: OnlineWatchState) => setOnlineState(online);
 
     const onLoungeLoaded = (ml: MusicLoungeState) => setMusicLounge(ml);
     const onLoungeSync = (ml: MusicLoungeState) => setMusicLounge(ml);
@@ -473,6 +541,9 @@ export function RoomProvider({ children }: { children: React.ReactNode }) {
     s.on('youtube:queue', onYoutubeQueue);
     s.on('local:announced', onLocalAnnounced);
     s.on('local:sync', onLocalSync);
+    s.on('local:subtitles', onLocalSubtitles);
+    s.on('online:loaded', onOnlineLoaded);
+    s.on('online:sync', onOnlineSync);
     s.on('music-lounge:loaded', onLoungeLoaded);
     s.on('music-lounge:sync', onLoungeSync);
     s.on('music-lounge:queue', onLoungeQueue);
@@ -505,6 +576,9 @@ export function RoomProvider({ children }: { children: React.ReactNode }) {
       s.off('youtube:queue', onYoutubeQueue);
       s.off('local:announced', onLocalAnnounced);
       s.off('local:sync', onLocalSync);
+      s.off('local:subtitles', onLocalSubtitles);
+      s.off('online:loaded', onOnlineLoaded);
+      s.off('online:sync', onOnlineSync);
       s.off('music-lounge:loaded', onLoungeLoaded);
       s.off('music-lounge:sync', onLoungeSync);
       s.off('music-lounge:queue', onLoungeQueue);
@@ -531,7 +605,7 @@ export function RoomProvider({ children }: { children: React.ReactNode }) {
   }, [room?.id, socket]);
 
   const setWatchMode = useCallback(
-    (mode: 'local' | 'youtube') => {
+    (mode: 'local' | 'youtube' | 'online') => {
       setWatchModeState(mode);
       socket?.emit('watch:mode', { mode });
     },
@@ -618,6 +692,11 @@ export function RoomProvider({ children }: { children: React.ReactNode }) {
         setWatchMode,
         youtubeState,
         localMovieState,
+        onlineState,
+        movieVolume,
+        setMovieVolume,
+        callVolume,
+        setCallVolume,
         musicLounge,
         loungeVibes,
         games,

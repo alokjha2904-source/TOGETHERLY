@@ -50,6 +50,7 @@ export function App() {
                 <Route path="/room" element={<WatchRoomPage initialView="auto" />} />
                 <Route path="/room/movie" element={<WatchRoomPage initialView="movie" />} />
                 <Route path="/room/youtube" element={<WatchRoomPage initialView="youtube" />} />
+                <Route path="/room/online" element={<WatchRoomPage initialView="online" />} />
                 <Route path="/room/call" element={<WatchRoomPage initialView="call" />} />
                 <Route path="/room/music" element={<WatchRoomPage initialView="music" />} />
                 <Route path="/room/games" element={<WatchRoomPage initialView="games" />} />

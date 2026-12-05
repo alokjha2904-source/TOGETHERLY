@@ -1,9 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   Camera,
   CameraOff,
+  Film,
+  Headphones,
   Maximize2,
   Mic,
   MicOff,
@@ -11,6 +13,7 @@ import {
   PhoneOff,
   PictureInPicture2,
   RefreshCw,
+  SlidersHorizontal,
   Video,
   Wifi,
 } from 'lucide-react';
@@ -165,7 +168,12 @@ export function FloatingVideoWindows({ hidden = false }: { hidden?: boolean }) {
     localAudioLevel,
     callMinimized,
     setCallMinimized,
+    movieVolume,
+    setMovieVolume,
+    callVolume,
+    setCallVolume,
   } = useRoom();
+  const [mixerOpen, setMixerOpen] = useState(false);
   const navigate = useNavigate();
 
   if (hidden || !room) return null;
@@ -236,67 +244,122 @@ export function FloatingVideoWindows({ hidden = false }: { hidden?: boolean }) {
         </div>
       ) : callMinimized ? (
         /* Sleek Draggable Floating Mini PiP Call Bubble (audio stays 100% live!) */
-        <div
-          data-testid="mini-call-bubble"
-          className="glass-panel flex items-center gap-3 rounded-full px-3.5 py-2 shadow-2xl ring-1 ring-rose-300/70"
-        >
-          <div className="flex -space-x-2.5 cursor-grab active:cursor-grabbing">
-            <AvatarCircle
-              name={partnerLabel}
-              avatarUrl={partner?.avatarUrl || partnerMember?.avatarUrl}
-              speaking={remoteAudioLevel > 0.12}
-              size="h-9 w-9"
-            />
-            <AvatarCircle
-              name={user?.displayName || 'You'}
-              avatarUrl={user?.avatarUrl}
-              speaking={localAudioLevel > 0.12}
-              size="h-9 w-9"
-            />
-          </div>
-
-          <div className="flex flex-col pr-1">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-rose-950 max-w-[90px] truncate">
-                {partnerLabel}
-              </span>
-              <AudioWaveBars level={combinedWaveLevel} />
+        <div className="flex flex-col items-end gap-2">
+          {mixerOpen && (
+            <div
+              data-testid="floating-audio-mixer"
+              className="glass-panel w-60 space-y-2.5 rounded-2xl p-3 text-xs shadow-2xl ring-1 ring-rose-200"
+            >
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-rose-900">
+                  <Film className="h-3.5 w-3.5 text-rose-500" /> Movie / Stream
+                </span>
+                <span className="font-mono text-[10px] text-rose-600">{Math.round(movieVolume * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={movieVolume}
+                onChange={(e) => setMovieVolume(Number(e.target.value))}
+                className="w-full accent-rose-500"
+                aria-label="Floating mixer movie volume"
+              />
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-rose-900">
+                  <Headphones className="h-3.5 w-3.5 text-emerald-600" /> Partner Voice
+                </span>
+                <span className="font-mono text-[10px] text-emerald-700">{Math.round(callVolume * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={callVolume}
+                onChange={(e) => setCallVolume(Number(e.target.value))}
+                className="w-full accent-emerald-500"
+                aria-label="Floating mixer partner call volume"
+              />
             </div>
-            <span className="text-[10px] font-medium text-emerald-600">
-              {call.status === 'connected' ? 'Audio live' : call.status}
-            </span>
+          )}
+
+          <div
+            data-testid="mini-call-bubble"
+            className="glass-panel flex items-center gap-2.5 rounded-full px-3.5 py-2 shadow-2xl ring-1 ring-rose-300/70"
+          >
+            <div className="flex -space-x-2.5 cursor-grab active:cursor-grabbing">
+              <AvatarCircle
+                name={partnerLabel}
+                avatarUrl={partner?.avatarUrl || partnerMember?.avatarUrl}
+                speaking={remoteAudioLevel > 0.12}
+                size="h-9 w-9"
+              />
+              <AvatarCircle
+                name={user?.displayName || 'You'}
+                avatarUrl={user?.avatarUrl}
+                speaking={localAudioLevel > 0.12}
+                size="h-9 w-9"
+              />
+            </div>
+
+            <div className="flex flex-col pr-1">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-rose-950 max-w-[90px] truncate">
+                  {partnerLabel}
+                </span>
+                <AudioWaveBars level={combinedWaveLevel} />
+              </div>
+              <span className="text-[10px] font-medium text-emerald-600">
+                {call.status === 'connected' ? 'Audio live' : call.status}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMixerOpen((v) => !v)}
+              data-testid="mini-mixer-toggle"
+              className={`rounded-full p-2 transition cursor-pointer ${
+                mixerOpen ? 'bg-violet-500 text-white' : 'bg-rose-50 text-rose-800 hover:bg-rose-100'
+              }`}
+              title="Audio Mixer (Movie vs Call)"
+              aria-label="Toggle audio mixer"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              onClick={call.toggleMic}
+              className={`rounded-full p-2 transition cursor-pointer ${
+                call.micOn
+                  ? 'bg-rose-50 text-rose-800 hover:bg-rose-100'
+                  : 'bg-rose-500 text-white'
+              }`}
+              title={call.micOn ? 'Mute microphone' : 'Unmute microphone'}
+              aria-label={call.micOn ? 'Mute call mic' : 'Unmute call mic'}
+            >
+              {call.micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+            </button>
+
+            <button
+              onClick={() => setCallMinimized(false)}
+              className="rounded-full bg-white p-2 text-rose-700 shadow-sm hover:bg-rose-50 cursor-pointer"
+              title="Expand video call"
+              aria-label="Expand video call"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              onClick={call.stopCall}
+              className="rounded-full bg-rose-600 p-2 text-white hover:bg-rose-700 cursor-pointer"
+              title="End call"
+              aria-label="End mini call"
+            >
+              <PhoneOff className="h-3.5 w-3.5" />
+            </button>
           </div>
-
-          <button
-            onClick={call.toggleMic}
-            className={`rounded-full p-2 transition cursor-pointer ${
-              call.micOn
-                ? 'bg-rose-50 text-rose-800 hover:bg-rose-100'
-                : 'bg-rose-500 text-white'
-            }`}
-            title={call.micOn ? 'Mute microphone' : 'Unmute microphone'}
-            aria-label={call.micOn ? 'Mute call mic' : 'Unmute call mic'}
-          >
-            {call.micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-          </button>
-
-          <button
-            onClick={() => setCallMinimized(false)}
-            className="rounded-full bg-white p-2 text-rose-700 shadow-sm hover:bg-rose-50 cursor-pointer"
-            title="Expand video call"
-            aria-label="Expand video call"
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            onClick={call.stopCall}
-            className="rounded-full bg-rose-600 p-2 text-white hover:bg-rose-700 cursor-pointer"
-            title="End call"
-            aria-label="End mini call"
-          >
-            <PhoneOff className="h-3.5 w-3.5" />
-          </button>
         </div>
       ) : (
         <div className="glass-panel rounded-3xl p-2.5 shadow-2xl">
@@ -320,15 +383,57 @@ export function FloatingVideoWindows({ hidden = false }: { hidden?: boolean }) {
                 Full Lounge
               </button>
             </div>
-            <button
-              onClick={() => setCallMinimized(true)}
-              className="rounded-full p-1 text-rose-600 hover:bg-rose-100 cursor-pointer"
-              title="Minimize to audio bubble"
-              aria-label="Minimize video call"
-            >
-              <Minimize2 className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setMixerOpen((v) => !v)}
+                className={`rounded-full p-1 cursor-pointer ${
+                  mixerOpen ? 'bg-violet-500 text-white' : 'text-rose-600 hover:bg-rose-100'
+                }`}
+                title="Movie & Call Audio Mixer"
+                aria-label="Toggle call audio mixer"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+              </button>
+              <button
+                onClick={() => setCallMinimized(true)}
+                className="rounded-full p-1 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                title="Minimize to audio bubble"
+                aria-label="Minimize video call"
+              >
+                <Minimize2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
+
+          {mixerOpen && (
+            <div className="mb-2 grid grid-cols-2 gap-2 rounded-2xl bg-white/80 p-2 text-[11px] ring-1 ring-rose-100">
+              <label className="flex flex-col gap-1 font-semibold text-rose-900">
+                <span>Movie ({Math.round(movieVolume * 100)}%)</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={movieVolume}
+                  onChange={(e) => setMovieVolume(Number(e.target.value))}
+                  className="accent-rose-500"
+                />
+              </label>
+              <label className="flex flex-col gap-1 font-semibold text-emerald-800">
+                <span>Call ({Math.round(callVolume * 100)}%)</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={callVolume}
+                  onChange={(e) => setCallVolume(Number(e.target.value))}
+                  className="accent-emerald-500"
+                />
+              </label>
+            </div>
+          )}
 
           <div className="flex flex-col gap-2 sm:flex-row">
             <VideoFeed

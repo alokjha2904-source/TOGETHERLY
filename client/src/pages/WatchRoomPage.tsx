@@ -6,6 +6,7 @@ import {
   Clock,
   Film,
   Gamepad2,
+  Globe,
   Heart,
   Maximize2,
   Mic,
@@ -28,6 +29,7 @@ import { useRoom } from '../context/RoomContext';
 import { withAuthUrl } from '../lib/api';
 import { LocalMoviePlayer } from '../components/watch/LocalMoviePlayer';
 import { YouTubePlayer } from '../components/watch/YouTubePlayer';
+import { UniversalOnlinePlayer } from '../components/watch/UniversalOnlinePlayer';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { InteractionDock } from '../components/romantic/InteractionDock';
 import { BollywoodMusicLounge } from '../components/music/BollywoodMusicLounge';
@@ -286,7 +288,7 @@ function VideoCallStage() {
 export function WatchRoomPage({
   initialView = 'auto',
 }: {
-  initialView?: 'auto' | 'movie' | 'youtube' | 'call' | 'music' | 'games';
+  initialView?: 'auto' | 'movie' | 'youtube' | 'online' | 'call' | 'music' | 'games';
 }) {
   const { room } = useAuth();
   const {
@@ -308,6 +310,8 @@ export function WatchRoomPage({
       setWatchMode('local');
     } else if (initialView === 'youtube' && watchMode !== 'youtube') {
       setWatchMode('youtube');
+    } else if (initialView === 'online' && watchMode !== 'online') {
+      setWatchMode('online');
     }
   }, [initialView, setWatchMode, watchMode]);
 
@@ -351,9 +355,13 @@ export function WatchRoomPage({
         ? 'music'
         : initialView === 'games'
           ? 'games'
-          : watchMode === 'local'
-            ? 'movie'
-            : 'youtube';
+          : initialView === 'online'
+            ? 'online'
+            : watchMode === 'local'
+              ? 'movie'
+              : watchMode === 'online'
+                ? 'online'
+                : 'youtube';
 
   return (
     <div className="space-y-4">
@@ -394,7 +402,7 @@ export function WatchRoomPage({
               type="button"
               onClick={() => {
                 setWatchMode('local');
-                if (initialView === 'call' || initialView === 'music' || initialView === 'games') {
+                if (initialView !== 'auto') {
                   navigate('/room/movie');
                 }
               }}
@@ -409,8 +417,25 @@ export function WatchRoomPage({
             <button
               type="button"
               onClick={() => {
+                setWatchMode('online');
+                if (initialView !== 'auto') {
+                  navigate('/room/online');
+                }
+              }}
+              data-testid="tab-online-url"
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-semibold transition cursor-pointer ${
+                activeStage === 'online'
+                  ? 'bg-white text-rose-950 shadow-sm'
+                  : 'text-rose-700'
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" /> Online URL
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setWatchMode('youtube');
-                if (initialView === 'call' || initialView === 'music' || initialView === 'games') {
+                if (initialView !== 'auto') {
                   navigate('/room/youtube');
                 }
               }}
@@ -492,6 +517,8 @@ export function WatchRoomPage({
             <VideoCallStage />
           ) : activeStage === 'movie' ? (
             <LocalMoviePlayer />
+          ) : activeStage === 'online' ? (
+            <UniversalOnlinePlayer />
           ) : activeStage === 'music' ? (
             <BollywoodMusicLounge />
           ) : activeStage === 'games' ? (

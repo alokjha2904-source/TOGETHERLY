@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { apiRequest } from '../api';
+import { createSubtitleBlobUrl, normalizeToWebVtt } from '../subtitles';
 import type { LocalMovieWatchState } from '../../types';
+
+export type LocalStreamMode = 'datachannel' | 'mediastream' | 'dualfile';
 
 const CHUNK_SIZE = 64 * 1024; // 64 KB WebRTC DataChannel chunks
 const HIGH_WATER_MARK = 2 * 1024 * 1024; // 2 MB backpressure pause threshold
@@ -41,7 +44,9 @@ export function useLocalMovieSync({
 }: UseLocalMovieSyncOptions) {
   const [localVideoUrl, setLocalVideoUrl] = useState<string | null>(null);
   const [remoteMediaStream, setRemoteMediaStream] = useState<MediaStream | null>(null);
-  const [streamMode, setStreamMode] = useState<'datachannel' | 'mediastream'>('datachannel');
+  const [streamMode, setStreamMode] = useState<LocalStreamMode>('datachannel');
+  const [subtitleUrl, setSubtitleUrl] = useState<string | null>(null);
+  const [subtitleName, setSubtitleName] = useState<string | null>(null);
   const [transfer, setTransfer] = useState<TransferProgress>({
     phase: 'idle',
     role: 'none',
@@ -77,11 +82,19 @@ export function useLocalMovieSync({
   const incomingChunksRef = useRef<ArrayBuffer[]>([]);
   const receivedBytesRef = useRef<number>(0);
   const objectUrlRef = useRef<string | null>(null);
+  const subtitleUrlRef = useRef<string | null>(null);
 
   const revokeCurrentObjectUrl = useCallback(() => {
     if (objectUrlRef.current) {
       URL.revokeObjectURL(objectUrlRef.current);
       objectUrlRef.current = null;
+    }
+  }, []);
+
+  const revokeCurrentSubtitleUrl = useCallback(() => {
+    if (subtitleUrlRef.current) {
+      URL.revokeObjectURL(subtitleUrlRef.current);
+      subtitleUrlRef.current = null;
     }
   }, []);
 
@@ -412,36 +425,65 @@ export function useLocalMovieSync({
         return;
       }
 
-      const stream = captureFn.call(videoEl);
-      const pc = ensureMoviePeerConnection(false);
-      const senders = pc.getSenders();
-      stream.getTracks().forEach((track) => {
-        const existing = senders.find((s) => s.track?.kind === track.kind);
-        if (existing) {
-          void existing.replaceTrack(track);
-        } else {
-          pc.addTrack(track, stream);
-        }
-      });
+      const attachCaptureTracks = () => {
+        const stream = captureFn.call(videoEl);
+        const tracks = stream.getTracks();
+        if (tracks.length === 0) return false;
 
-      setTransfer({
-        phase: 'streaming',
-        role: 'host',
-        fileName: file.name,
-        bytesTransferred: file.size,
-        totalBytes: file.size,
-        percent: 100,
-        mbps: 0,
-        bufferedPercent: 100,
-        message: 'Instant Live Stream active (captureStream over WebRTC)',
-        rttMs: null,
-      });
+        const pc = ensureMoviePeerConnection(false);
+        const senders = pc.getSenders();
+        tracks.forEach((track) => {
+          const existing = senders.find((s) => s.track?.kind === track.kind);
+          if (existing) {
+            void existing.replaceTrack(track);
+          } else {
+            pc.addTrack(track, stream);
+          }
+        });
+
+        setTransfer({
+          phase: 'streaming',
+          role: 'host',
+          fileName: file.name,
+          bytesTransferred: file.size,
+          totalBytes: file.size,
+          percent: 100,
+          mbps: 0,
+          bufferedPercent: 100,
+          message: 'Zero-RAM Live Stream active (captureStream over WebRTC)',
+          rttMs: null,
+        });
+        return true;
+      };
+
+      if (!attachCaptureTracks()) {
+        const onReady = () => {
+          if (attachCaptureTracks()) {
+            videoEl.removeEventListener('canplay', onReady);
+            videoEl.removeEventListener('playing', onReady);
+          }
+        };
+        videoEl.addEventListener('canplay', onReady);
+        videoEl.addEventListener('playing', onReady);
+        setTransfer({
+          phase: 'connecting',
+          role: 'host',
+          fileName: file.name,
+          bytesTransferred: 0,
+          totalBytes: file.size,
+          percent: 100,
+          mbps: 0,
+          bufferedPercent: 100,
+          message: 'Press Play to begin Zero-RAM Live WebRTC stream to partner...',
+          rttMs: null,
+        });
+      }
     },
     [ensureMoviePeerConnection, videoRef],
   );
 
   const selectLocalMovie = useCallback(
-    async (file: File, chosenMode: 'datachannel' | 'mediastream') => {
+    async (file: File, chosenMode: LocalStreamMode) => {
       await refreshIceConfig();
       transferAbortRef.current = true;
       await new Promise((r) => setTimeout(r, 30));
@@ -453,6 +495,7 @@ export function useLocalMovieSync({
       setStreamMode(chosenMode);
       setRemoteMediaStream(null);
 
+      // Zero-RAM object URL reads slices directly from OS disk even for 15GB+ files
       revokeCurrentObjectUrl();
       const url = URL.createObjectURL(file);
       objectUrlRef.current = url;
@@ -467,16 +510,136 @@ export function useLocalMovieSync({
         streamMode: chosenMode,
       });
 
-      if (chosenMode === 'datachannel') {
+      if (chosenMode === 'dualfile') {
+        sentFileIdRef.current = fileId;
+        setTransfer({
+          phase: 'ready',
+          role: 'host',
+          fileName: file.name,
+          bytesTransferred: file.size,
+          totalBytes: file.size,
+          percent: 100,
+          mbps: 0,
+          bufferedPercent: 100,
+          message: 'Dual-File Instant Sync active (<50ms target drift) — awaiting partner copy',
+          rttMs: null,
+        });
+      } else if (chosenMode === 'datachannel') {
         sentFileIdRef.current = partnerOnline ? fileId : null;
         void sendFileViaDataChannel(file, fileId);
       } else {
         sentFileIdRef.current = fileId;
-        window.setTimeout(() => void startLiveMediaStream(file), 350);
+        window.setTimeout(() => void startLiveMediaStream(file), 200);
       }
     },
     [partnerOnline, refreshIceConfig, revokeCurrentObjectUrl, sendFileViaDataChannel, socket, startLiveMediaStream],
   );
+
+  const loadPartnerLocalCopy = useCallback(
+    (file: File) => {
+      transferAbortRef.current = true;
+      selectedFileRef.current = file;
+      activeFileIdRef.current = remoteState.fileId || `${Date.now()}-${file.name}`;
+      setStreamMode('dualfile');
+      setRemoteMediaStream(null);
+
+      revokeCurrentObjectUrl();
+      const url = URL.createObjectURL(file);
+      objectUrlRef.current = url;
+      setLocalVideoUrl(url);
+
+      setTransfer({
+        phase: 'ready',
+        role: 'guest',
+        fileName: file.name,
+        bytesTransferred: file.size,
+        totalBytes: file.size,
+        percent: 100,
+        mbps: 0,
+        bufferedPercent: 100,
+        message: 'Local copy matched — Dual-File Instant Sync (<50ms target drift) ready!',
+        rttMs: null,
+      });
+    },
+    [remoteState.fileId, revokeCurrentObjectUrl],
+  );
+
+  const loadSubtitles = useCallback(
+    async (file: File) => {
+      const raw = await file.text();
+      const vttText = normalizeToWebVtt(raw, file.name);
+      revokeCurrentSubtitleUrl();
+      const url = createSubtitleBlobUrl(vttText);
+      subtitleUrlRef.current = url;
+      setSubtitleUrl(url);
+      setSubtitleName(file.name);
+      socket?.emit('local:subtitles', {
+        subtitleName: file.name,
+        subtitleVtt: vttText,
+      });
+    },
+    [revokeCurrentSubtitleUrl, socket],
+  );
+
+  const clearSubtitles = useCallback(() => {
+    revokeCurrentSubtitleUrl();
+    setSubtitleUrl(null);
+    setSubtitleName(null);
+    socket?.emit('local:subtitles', { subtitleName: null, subtitleVtt: null });
+  }, [revokeCurrentSubtitleUrl, socket]);
+
+  // Apply synced remote WebVTT subtitles automatically when host or partner loads an .srt/.vtt
+  useEffect(() => {
+    if (!remoteState.subtitleVtt) return;
+    revokeCurrentSubtitleUrl();
+    const url = createSubtitleBlobUrl(remoteState.subtitleVtt);
+    subtitleUrlRef.current = url;
+    setSubtitleUrl(url);
+    setSubtitleName(remoteState.subtitleName || 'Subtitles');
+  }, [remoteState.subtitleName, remoteState.subtitleVtt, revokeCurrentSubtitleUrl]);
+
+  // Clear guest's previous movie blob/stream whenever partner announces a new fileId
+  useEffect(() => {
+    if (!remoteState.fileId || remoteState.hostUserId === userId) return;
+    if (activeFileIdRef.current === remoteState.fileId) return;
+
+    activeFileIdRef.current = remoteState.fileId;
+    selectedFileRef.current = null;
+    revokeCurrentObjectUrl();
+    setLocalVideoUrl(null);
+    setRemoteMediaStream(null);
+    if (!remoteState.subtitleVtt) {
+      revokeCurrentSubtitleUrl();
+      setSubtitleUrl(null);
+      setSubtitleName(null);
+    }
+    setStreamMode(remoteState.streamMode);
+    setTransfer({
+      phase: remoteState.streamMode === 'dualfile' ? 'idle' : 'connecting',
+      role: 'guest',
+      fileName: remoteState.fileName,
+      bytesTransferred: 0,
+      totalBytes: remoteState.fileSize,
+      percent: 0,
+      mbps: 0,
+      bufferedPercent: 0,
+      message:
+        remoteState.streamMode === 'dualfile'
+          ? 'Select your matching local file copy for <50ms Dual-File Sync'
+          : 'Connecting to partner stream...',
+      rttMs: null,
+    });
+  }, [
+    remoteState.fileId,
+    remoteState.fileName,
+    remoteState.fileSize,
+    remoteState.hostUserId,
+    remoteState.streamMode,
+    remoteState.subtitleVtt,
+    revokeCurrentObjectUrl,
+    revokeCurrentSubtitleUrl,
+    userId,
+  ]);
 
   // If partner joins after host already picked a file, trigger P2P transfer automatically once
   useEffect(() => {
@@ -567,7 +730,8 @@ export function useLocalMovieSync({
       video.playbackRate = remoteState.playbackRate;
     }
 
-    if (!remoteMediaStream && Math.abs(video.currentTime - targetTime) > 0.65 && Number.isFinite(targetTime)) {
+    const maxDriftSec = remoteState.streamMode === 'dualfile' ? 0.05 : 0.65;
+    if (!remoteMediaStream && Math.abs(video.currentTime - targetTime) > maxDriftSec && Number.isFinite(targetTime)) {
       video.currentTime = Math.max(0, targetTime);
     }
 
@@ -617,14 +781,24 @@ export function useLocalMovieSync({
     return () => clearInterval(timer);
   }, []);
 
-  useEffect(() => () => revokeCurrentObjectUrl(), [revokeCurrentObjectUrl]);
+  useEffect(() => {
+    return () => {
+      revokeCurrentObjectUrl();
+      revokeCurrentSubtitleUrl();
+    };
+  }, [revokeCurrentObjectUrl, revokeCurrentSubtitleUrl]);
 
   return {
     localVideoUrl,
     remoteMediaStream,
     streamMode,
+    subtitleUrl,
+    subtitleName,
     transfer,
     selectLocalMovie,
+    loadPartnerLocalCopy,
+    loadSubtitles,
+    clearSubtitles,
     emitSyncEvent,
     isHost: !remoteState.hostUserId || remoteState.hostUserId === userId,
   };

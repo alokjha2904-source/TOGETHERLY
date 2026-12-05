@@ -23,7 +23,7 @@ interface RoomLiveState {
   handHolders: Set<string>;
   handHoldSince: number | null;
   watch: {
-    mode: 'local' | 'youtube';
+    mode: 'local' | 'youtube' | 'online';
     youtube: {
       videoId: string | null;
       title: string | null;
@@ -41,10 +41,30 @@ interface RoomLiveState {
       mimeType: string | null;
       duration: number;
       hostUserId: string | null;
-      streamMode: 'datachannel' | 'mediastream';
+      streamMode: 'datachannel' | 'mediastream' | 'dualfile';
+      subtitleName: string | null;
+      subtitleVtt: string | null;
       isPlaying: boolean;
       currentTime: number;
       playbackRate: number;
+      serverTimestamp: number;
+      updatedBy: string | null;
+    };
+    online: {
+      sourceUrl: string | null;
+      resolvedUrl: string | null;
+      provider: 'youtube' | 'vimeo' | 'dailymotion' | 'twitch' | 'hls' | 'html5' | 'webpage';
+      streamType: 'embed-api' | 'hls' | 'html5' | 'webpage';
+      videoId: string | null;
+      channelName: string | null;
+      title: string | null;
+      posterUrl: string | null;
+      iframeLikelyBlocked: boolean;
+      note: string | null;
+      isPlaying: boolean;
+      currentTime: number;
+      playbackRate: number;
+      countdownTargetAt: number | null;
       serverTimestamp: number;
       updatedBy: string | null;
     };
@@ -117,9 +137,29 @@ function getOrCreateRoomState(roomId: string, dbRoom?: { ambiencePreset: string;
           duration: 0,
           hostUserId: null,
           streamMode: 'datachannel',
+          subtitleName: null,
+          subtitleVtt: null,
           isPlaying: false,
           currentTime: 0,
           playbackRate: 1,
+          serverTimestamp: Date.now(),
+          updatedBy: null,
+        },
+        online: {
+          sourceUrl: null,
+          resolvedUrl: null,
+          provider: 'webpage',
+          streamType: 'webpage',
+          videoId: null,
+          channelName: null,
+          title: null,
+          posterUrl: null,
+          iframeLikelyBlocked: false,
+          note: null,
+          isPlaying: false,
+          currentTime: 0,
+          playbackRate: 1,
+          countdownTargetAt: null,
           serverTimestamp: Date.now(),
           updatedBy: null,
         },
@@ -407,14 +447,15 @@ export function setupSocketServer(httpServer: HttpServer): Server {
       });
     });
 
-    // ============ WATCH TOGETHER: MODE, LOCAL MOVIE, YOUTUBE ============
-    socket.on('watch:mode', (payload: { mode: 'local' | 'youtube' }) => {
+    // ============ WATCH TOGETHER: MODE, LOCAL MOVIE, YOUTUBE, ONLINE ============
+    socket.on('watch:mode', (payload: { mode: 'local' | 'youtube' | 'online' }) => {
       const roomId = socket.data.activeRoomId as string | undefined;
       if (!roomId) return;
       const state = roomStates.get(roomId);
       if (!state) return;
 
-      state.watch.mode = payload.mode === 'local' ? 'local' : 'youtube';
+      state.watch.mode =
+        payload.mode === 'local' ? 'local' : payload.mode === 'online' ? 'online' : 'youtube';
       io.to(roomId).emit('watch:mode', { mode: state.watch.mode, updatedBy: authUser.id });
     });
 
@@ -424,7 +465,7 @@ export function setupSocketServer(httpServer: HttpServer): Server {
       fileSize: number;
       mimeType: string;
       duration: number;
-      streamMode: 'datachannel' | 'mediastream';
+      streamMode: 'datachannel' | 'mediastream' | 'dualfile';
     }) => {
       const roomId = socket.data.activeRoomId as string | undefined;
       if (!roomId) return;
@@ -440,6 +481,8 @@ export function setupSocketServer(httpServer: HttpServer): Server {
         duration: payload.duration || 0,
         hostUserId: authUser.id,
         streamMode: payload.streamMode || 'datachannel',
+        subtitleName: null,
+        subtitleVtt: null,
         isPlaying: false,
         currentTime: 0,
         playbackRate: 1,
@@ -447,6 +490,22 @@ export function setupSocketServer(httpServer: HttpServer): Server {
         updatedBy: authUser.id,
       };
       io.to(roomId).emit('local:announced', state.watch.local);
+    });
+
+    socket.on('local:subtitles', (payload: { subtitleName: string | null; subtitleVtt: string | null }) => {
+      const roomId = socket.data.activeRoomId as string | undefined;
+      if (!roomId) return;
+      const state = roomStates.get(roomId);
+      if (!state) return;
+
+      const trimmedVtt = payload.subtitleVtt ? String(payload.subtitleVtt).slice(0, 1_200_000) : null;
+      state.watch.local.subtitleName = payload.subtitleName ? String(payload.subtitleName).slice(0, 140) : null;
+      state.watch.local.subtitleVtt = trimmedVtt;
+      io.to(roomId).emit('local:subtitles', {
+        subtitleName: state.watch.local.subtitleName,
+        subtitleVtt: state.watch.local.subtitleVtt,
+        updatedBy: authUser.id,
+      });
     });
 
     socket.on('local:sync', (payload: {
@@ -546,6 +605,78 @@ export function setupSocketServer(httpServer: HttpServer): Server {
       }
 
       io.to(roomId).emit('youtube:queue', { queue: cleanQueue, updatedBy: authUser.id });
+    });
+
+    socket.on('online:load', (payload: {
+      originalUrl: string;
+      resolvedUrl: string;
+      provider: 'youtube' | 'vimeo' | 'dailymotion' | 'twitch' | 'hls' | 'html5' | 'webpage';
+      streamType: 'embed-api' | 'hls' | 'html5' | 'webpage';
+      videoId?: string | null;
+      channelName?: string | null;
+      title?: string | null;
+      posterUrl?: string | null;
+      iframeLikelyBlocked?: boolean;
+      note?: string | null;
+    }) => {
+      const roomId = socket.data.activeRoomId as string | undefined;
+      if (!roomId) return;
+      const state = roomStates.get(roomId);
+      if (!state) return;
+
+      state.watch.mode = 'online';
+      state.watch.online = {
+        sourceUrl: payload.originalUrl || payload.resolvedUrl,
+        resolvedUrl: payload.resolvedUrl,
+        provider: payload.provider || 'webpage',
+        streamType: payload.streamType || 'webpage',
+        videoId: payload.videoId || null,
+        channelName: payload.channelName || null,
+        title: payload.title || payload.originalUrl,
+        posterUrl: payload.posterUrl || null,
+        iframeLikelyBlocked: Boolean(payload.iframeLikelyBlocked),
+        note: payload.note || null,
+        isPlaying: payload.streamType === 'hls' || payload.streamType === 'html5' || payload.streamType === 'embed-api',
+        currentTime: 0,
+        playbackRate: 1,
+        countdownTargetAt: null,
+        serverTimestamp: Date.now(),
+        updatedBy: authUser.id,
+      };
+      io.to(roomId).emit('online:loaded', state.watch.online);
+    });
+
+    socket.on('online:sync', (payload: {
+      isPlaying: boolean;
+      currentTime: number;
+      playbackRate?: number;
+      countdownTargetAt?: number | null;
+      action: 'play' | 'pause' | 'seek' | 'rate' | 'heartbeat' | 'tap-sync' | 'countdown';
+    }) => {
+      const roomId = socket.data.activeRoomId as string | undefined;
+      if (!roomId) return;
+      const state = roomStates.get(roomId);
+      if (!state) return;
+
+      state.watch.online.isPlaying = Boolean(payload.isPlaying);
+      state.watch.online.currentTime = Number(payload.currentTime || 0);
+      state.watch.online.playbackRate = Number(payload.playbackRate || 1);
+      state.watch.online.countdownTargetAt =
+        payload.action === 'countdown' ? Date.now() + 2600 : null;
+      state.watch.online.serverTimestamp = Date.now();
+      state.watch.online.updatedBy = authUser.id;
+
+      if (payload.action === 'countdown' || payload.action === 'tap-sync') {
+        io.to(roomId).emit('online:sync', {
+          ...state.watch.online,
+          action: payload.action,
+        });
+      } else {
+        socket.to(roomId).emit('online:sync', {
+          ...state.watch.online,
+          action: payload.action,
+        });
+      }
     });
 
     // ============ REAL-TIME CHAT ============
