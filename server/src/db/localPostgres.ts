@@ -14,6 +14,22 @@ interface EmbeddedPgHandle {
   stop: () => Promise<void>;
 }
 
+interface EmbeddedPostgresInstance extends EmbeddedPgHandle {
+  initialise: () => Promise<void>;
+  start: () => Promise<void>;
+  createDatabase: (name: string) => Promise<void>;
+}
+
+type EmbeddedPostgresConstructor = new (options: {
+  databaseDir: string;
+  user: string;
+  password: string;
+  port: number;
+  persistent: boolean;
+  onLog?: (msg: string) => void;
+  onError?: (err: unknown) => void;
+}) => EmbeddedPostgresInstance;
+
 let embeddedPg: EmbeddedPgHandle | null = null;
 
 function isTcpReachable(host: string, port: number, timeoutMs = 1500): Promise<boolean> {
@@ -115,7 +131,17 @@ export async function ensureDatabaseReady(): Promise<{ mode: 'external' | 'embed
 
   const alreadyListening = await isTcpReachable('127.0.0.1', pgPort);
   if (!alreadyListening) {
-    const { default: EmbeddedPostgres } = await import('embedded-postgres');
+    const optionalPkg = 'embedded-postgres';
+    let EmbeddedPostgres: EmbeddedPostgresConstructor;
+    try {
+      const mod = (await import(optionalPkg)) as { default: EmbeddedPostgresConstructor };
+      EmbeddedPostgres = mod.default;
+    } catch {
+      throw new Error(
+        'Optional package "embedded-postgres" is not installed. Start PostgreSQL or configure DATABASE_URL.',
+      );
+    }
+
     const pg = new EmbeddedPostgres({
       databaseDir: dataDir,
       user: 'postgres',
@@ -123,7 +149,7 @@ export async function ensureDatabaseReady(): Promise<{ mode: 'external' | 'embed
       port: pgPort,
       persistent: true,
       onLog: () => {},
-      onError: (err) => {
+      onError: (err: unknown) => {
         console.error('[EmbeddedPostgres]', err);
       },
     });
