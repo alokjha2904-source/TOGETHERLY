@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { getPrisma } from '../db/prisma.js';
@@ -8,6 +9,7 @@ import {
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
 import { deleteUploadedFileByUrl, imageUpload } from '../middleware/upload.js';
+import { isSmtpConfigured, sendPasswordResetOtpEmail } from '../utils/mailer.js';
 
 const router = Router();
 
@@ -32,6 +34,7 @@ router.post('/register', async (req, res) => {
     const displayName = String(req.body?.displayName || '').trim();
     const locationLabel = req.body?.locationLabel ? String(req.body.locationLabel).trim() : null;
     const timezone = req.body?.timezone ? String(req.body.timezone).trim() : 'UTC';
+    const suppliedPin = String(req.body?.recoveryPin || '').trim();
 
     if (!email || !email.includes('@')) {
       res.status(400).json({ error: 'Please provide a valid email address' });
@@ -45,6 +48,10 @@ router.post('/register', async (req, res) => {
       res.status(400).json({ error: 'Display name must be at least 2 characters' });
       return;
     }
+    if (suppliedPin && !/^\d{6}$/.test(suppliedPin)) {
+      res.status(400).json({ error: 'Recovery backup PIN must be exactly 6 digits' });
+      return;
+    }
 
     const prisma = getPrisma();
     const existing = await prisma.user.findUnique({ where: { email } });
@@ -53,11 +60,17 @@ router.post('/register', async (req, res) => {
       return;
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
+    const recoveryPin = suppliedPin || String(crypto.randomInt(100000, 999999));
+    const [passwordHash, recoveryPinHash] = await Promise.all([
+      bcrypt.hash(password, 10),
+      bcrypt.hash(recoveryPin, 10),
+    ]);
+
     const user = await prisma.user.create({
       data: {
         email,
         passwordHash,
+        recoveryPinHash,
         displayName,
         locationLabel,
         timezone,
@@ -65,9 +78,18 @@ router.post('/register', async (req, res) => {
     });
 
     const token = signAuthToken({ userId: user.id, email: user.email });
+    const {
+      recoveryPinHash: _rp,
+      passwordResetCodeHash: _prc,
+      passwordResetExpiresAt: _pre,
+      passwordResetAttempts: _pra,
+      ...safeUser
+    } = sanitizeUser(user);
+
     res.status(201).json({
       token,
-      user: sanitizeUser(user),
+      user: safeUser,
+      backupRecoveryPin: suppliedPin ? undefined : recoveryPin,
     });
   } catch (err) {
     console.error('[Auth Register]', err);
@@ -104,13 +126,170 @@ router.post('/login', async (req, res) => {
     });
 
     const token = signAuthToken({ userId: updated.id, email: updated.email });
+    const {
+      recoveryPinHash: _rp,
+      passwordResetCodeHash: _prc,
+      passwordResetExpiresAt: _pre,
+      passwordResetAttempts: _pra,
+      ...safeUser
+    } = sanitizeUser(updated);
+
     res.json({
       token,
-      user: sanitizeUser(updated),
+      user: safeUser,
     });
   } catch (err) {
     console.error('[Auth Login]', err);
     res.status(500).json({ error: 'Unable to sign in right now' });
+  }
+});
+
+router.post('/forgot-password', async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      res.status(400).json({ error: 'Please enter a valid email address' });
+      return;
+    }
+
+    const prisma = getPrisma();
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      // Do not reveal account existence while informing recovery methods
+      res.json({
+        ok: true,
+        delivery: isSmtpConfigured() ? 'email' : 'backup-pin-or-log',
+        message: isSmtpConfigured()
+          ? 'If that email exists, a 6-digit verification code has been sent.'
+          : 'If that email exists, enter your 6-digit Backup Recovery PIN (or OTP from server logs) to reset your password.',
+      });
+      return;
+    }
+
+    const otp = String(crypto.randomInt(100000, 999999));
+    const otpHash = await bcrypt.hash(otp, 10);
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordResetCodeHash: otpHash,
+        passwordResetExpiresAt: expiresAt,
+        passwordResetAttempts: 0,
+      },
+    });
+
+    let sentEmail = false;
+    if (isSmtpConfigured()) {
+      try {
+        sentEmail = await sendPasswordResetOtpEmail(user.email, user.displayName, otp);
+      } catch (mailErr) {
+        console.error('[Auth SMTP Send Error]', mailErr);
+      }
+    }
+
+    if (!sentEmail) {
+      console.log(`[Auth OTP] 6-digit password reset code for ${user.email}: ${otp} (valid 15m)`);
+    }
+
+    res.json({
+      ok: true,
+      delivery: sentEmail ? 'email' : 'backup-pin-or-log',
+      hasBackupPin: Boolean(user.recoveryPinHash),
+      message: sentEmail
+        ? 'A 6-digit verification code has been sent to your email.'
+        : 'SMTP is not configured on this server. Enter the 6-digit Backup PIN you saved at signup (or the 6-digit OTP from server logs).',
+    });
+  } catch (err) {
+    console.error('[Forgot Password]', err);
+    res.status(500).json({ error: 'Unable to process password recovery request' });
+  }
+});
+
+router.post('/reset-password', async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+
+    if (!email || !/^\d{6}$/.test(code)) {
+      res.status(400).json({ error: 'Valid email and 6-digit verification code / Backup PIN are required' });
+      return;
+    }
+    if (newPassword.length < 6) {
+      res.status(400).json({ error: 'New password must be at least 6 characters' });
+      return;
+    }
+
+    const prisma = getPrisma();
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      res.status(400).json({ error: 'Invalid verification code or email' });
+      return;
+    }
+
+    if (user.passwordResetAttempts >= 5) {
+      res.status(429).json({ error: 'Too many invalid attempts. Please request a fresh reset code.' });
+      return;
+    }
+
+    let matched = false;
+    if (
+      user.passwordResetCodeHash &&
+      user.passwordResetExpiresAt &&
+      user.passwordResetExpiresAt.getTime() > Date.now()
+    ) {
+      matched = await bcrypt.compare(code, user.passwordResetCodeHash);
+    }
+
+    if (!matched && user.recoveryPinHash) {
+      matched = await bcrypt.compare(code, user.recoveryPinHash);
+    }
+
+    if (!matched) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { passwordResetAttempts: { increment: 1 } },
+      });
+      res.status(400).json({ error: 'Invalid or expired 6-digit code / Backup PIN' });
+      return;
+    }
+
+    const newHash = await bcrypt.hash(newPassword, 10);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash: newHash,
+        passwordResetCodeHash: null,
+        passwordResetExpiresAt: null,
+        passwordResetAttempts: 0,
+      },
+    });
+
+    res.json({ ok: true, message: 'Password updated! You can now sign in with your new password.' });
+  } catch (err) {
+    console.error('[Reset Password]', err);
+    res.status(500).json({ error: 'Unable to reset password right now' });
+  }
+});
+
+router.put('/recovery-pin', requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const pin = String(req.body?.recoveryPin || '').trim();
+    if (!/^\d{6}$/.test(pin)) {
+      res.status(400).json({ error: 'Backup PIN must be exactly 6 digits' });
+      return;
+    }
+    const hash = await bcrypt.hash(pin, 10);
+    const prisma = getPrisma();
+    await prisma.user.update({
+      where: { id: req.user!.id },
+      data: { recoveryPinHash: hash },
+    });
+    res.json({ ok: true, message: '6-digit Backup Recovery PIN saved.' });
+  } catch (err) {
+    console.error('[Recovery PIN Update]', err);
+    res.status(500).json({ error: 'Failed to save backup PIN' });
   }
 });
 

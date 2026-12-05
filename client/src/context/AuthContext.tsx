@@ -14,7 +14,8 @@ interface AuthContextValue {
     displayName: string;
     locationLabel?: string;
     timezone?: string;
-  }) => Promise<void>;
+    recoveryPin?: string;
+  }) => Promise<{ backupRecoveryPin?: string }>;
   logout: () => void;
   refreshMe: () => Promise<void>;
   setRoom: React.Dispatch<React.SetStateAction<Room | null>>;
@@ -74,14 +75,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       displayName: string;
       locationLabel?: string;
       timezone?: string;
+      recoveryPin?: string;
     }) => {
-      const data = await apiRequest<{ token: string; user: User }>('/api/auth/register', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+      const data = await apiRequest<{ token: string; user: User; backupRecoveryPin?: string }>(
+        '/api/auth/register',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
       setStoredToken(data.token);
       setUser(data.user);
       await refreshMe();
+      return { backupRecoveryPin: data.backupRecoveryPin };
     },
     [refreshMe],
   );

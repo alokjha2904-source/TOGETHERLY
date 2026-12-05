@@ -3,6 +3,13 @@ import { Server, type Socket } from 'socket.io';
 import { getPrisma } from '../db/prisma.js';
 import { verifyAuthToken } from '../middleware/auth.js';
 import { env, isOriginAllowed } from '../config/env.js';
+import {
+  createInitialGamesState,
+  registerGameSocketHandlers,
+  serializeGamesForUser,
+  type RoomGamesState,
+} from './games.js';
+import { BOLLYWOOD_STATIONS, type BollywoodTrack } from '../utils/bollywoodCatalog.js';
 
 interface QueueItem {
   videoId: string;
@@ -51,6 +58,16 @@ interface RoomLiveState {
     serverTimestamp: number;
     updatedBy: string | null;
   };
+  musicLounge: {
+    stationId: string;
+    currentTrack: BollywoodTrack | null;
+    queue: BollywoodTrack[];
+    isPlaying: boolean;
+    currentTime: number;
+    serverTimestamp: number;
+    updatedBy: string | null;
+  };
+  games: RoomGamesState;
   dateNight: {
     ambiencePreset: string;
     timerRunning: boolean;
@@ -116,6 +133,16 @@ function getOrCreateRoomState(roomId: string, dbRoom?: { ambiencePreset: string;
         serverTimestamp: Date.now(),
         updatedBy: null,
       },
+      musicLounge: {
+        stationId: BOLLYWOOD_STATIONS[0].id,
+        currentTrack: BOLLYWOOD_STATIONS[0].tracks[0],
+        queue: BOLLYWOOD_STATIONS[0].tracks.slice(1),
+        isPlaying: false,
+        currentTime: 0,
+        serverTimestamp: Date.now(),
+        updatedBy: null,
+      },
+      games: createInitialGamesState(),
       dateNight: {
         ambiencePreset: dbRoom?.ambiencePreset || 'pink-sunset',
         timerRunning: false,
@@ -149,11 +176,13 @@ function serializePresence(state: RoomLiveState) {
   }));
 }
 
-function serializeRoomSnapshot(state: RoomLiveState) {
+function serializeRoomSnapshot(state: RoomLiveState, userId: string) {
   return {
     presence: serializePresence(state),
     watch: state.watch,
     music: state.music,
+    musicLounge: state.musicLounge,
+    games: serializeGamesForUser(state.games, userId),
     dateNight: {
       ...state.dateNight,
       handHold: {
@@ -296,7 +325,7 @@ export function setupSocketServer(httpServer: HttpServer): Server {
         data: { lastActiveAt: new Date() },
       });
 
-      socket.emit('room:snapshot', serializeRoomSnapshot(state));
+      socket.emit('room:snapshot', serializeRoomSnapshot(state, freshUser.id));
       io.to(room.id).emit('room:presence', serializePresence(state));
       return { roomId: room.id, state };
     };
@@ -771,6 +800,85 @@ export function setupSocketServer(httpServer: HttpServer): Server {
       if (state.music.sharedMode) {
         socket.to(roomId).emit('music:sync', state.music);
       }
+    });
+
+    // ============ BOLLYWOOD MUSIC LOUNGE SYNC ============
+    socket.on('music-lounge:load', (payload: {
+      stationId?: string;
+      track: BollywoodTrack;
+      queue?: BollywoodTrack[];
+      isPlaying?: boolean;
+    }) => {
+      const roomId = socket.data.activeRoomId as string | undefined;
+      if (!roomId) return;
+      const state = roomStates.get(roomId);
+      if (!state) return;
+
+      state.musicLounge = {
+        stationId: payload.stationId || state.musicLounge.stationId,
+        currentTrack: payload.track,
+        queue: Array.isArray(payload.queue) ? payload.queue.slice(0, 40) : state.musicLounge.queue,
+        isPlaying: payload.isPlaying ?? true,
+        currentTime: 0,
+        serverTimestamp: Date.now(),
+        updatedBy: authUser.id,
+      };
+      io.to(roomId).emit('music-lounge:loaded', state.musicLounge);
+    });
+
+    socket.on('music-lounge:sync', (payload: {
+      isPlaying: boolean;
+      currentTime: number;
+      action: 'play' | 'pause' | 'seek' | 'heartbeat';
+    }) => {
+      const roomId = socket.data.activeRoomId as string | undefined;
+      if (!roomId) return;
+      const state = roomStates.get(roomId);
+      if (!state) return;
+
+      state.musicLounge.isPlaying = Boolean(payload.isPlaying);
+      state.musicLounge.currentTime = Number(payload.currentTime || 0);
+      state.musicLounge.serverTimestamp = Date.now();
+      state.musicLounge.updatedBy = authUser.id;
+      socket.to(roomId).emit('music-lounge:sync', {
+        ...state.musicLounge,
+        action: payload.action,
+      });
+    });
+
+    socket.on('music-lounge:queue-update', (payload: { queue: BollywoodTrack[] }) => {
+      const roomId = socket.data.activeRoomId as string | undefined;
+      if (!roomId) return;
+      const state = roomStates.get(roomId);
+      if (!state) return;
+
+      state.musicLounge.queue = Array.isArray(payload.queue) ? payload.queue.slice(0, 40) : [];
+      io.to(roomId).emit('music-lounge:queue', { queue: state.musicLounge.queue });
+    });
+
+    socket.on('music-lounge:vibe', (payload: { emoji: string; label?: string }) => {
+      const roomId = socket.data.activeRoomId as string | undefined;
+      if (!roomId) return;
+      io.to(roomId).emit('music-lounge:vibe', {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        emoji: String(payload.emoji || '🎵').slice(0, 8),
+        label: payload.label ? String(payload.label).slice(0, 40) : undefined,
+        fromName: authUser.displayName,
+      });
+    });
+
+    // ============ KULFFI-STYLE MULTIPLAYER GAMES ============
+    registerGameSocketHandlers(io, socket, authUser, () => {
+      const roomId = socket.data.activeRoomId as string | undefined;
+      if (!roomId) return null;
+      const state = roomStates.get(roomId);
+      if (!state) return null;
+      const memberIds = Array.from(state.onlineUsers.keys());
+      const memberNames: Record<string, string> = {};
+      for (const [uid, info] of state.onlineUsers.entries()) {
+        memberNames[uid] = info.displayName;
+      }
+      return { roomId, games: state.games, memberIds, memberNames };
     });
 
     socket.on('disconnect', async () => {

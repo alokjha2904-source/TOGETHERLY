@@ -29,8 +29,44 @@ async function waitForHealth(url, timeoutMs = 45000) {
 
 async function createSampleWebmFile(page, targetPath) {
   const result = await page.evaluate(async () => {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-    const recorder = new MediaRecorder(stream);
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 240;
+    const ctx = canvas.getContext('2d');
+    document.body.appendChild(canvas);
+
+    let frame = 0;
+    const drawFrame = () => {
+      if (!ctx) return;
+      ctx.fillStyle = frame % 2 === 0 ? '#f43f5e' : '#a855f7';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 24px sans-serif';
+      ctx.fillText(`TOGETHERLY ${frame}`, 50, 120);
+      frame += 1;
+    };
+    drawFrame();
+    const timer = window.setInterval(drawFrame, 60);
+
+    const canvasStream = canvas.captureStream(15);
+    const ac = new AudioContext();
+    const osc = ac.createOscillator();
+    const dest = ac.createMediaStreamDestination();
+    osc.frequency.value = 440;
+    osc.connect(dest);
+    osc.start();
+
+    const stream = new MediaStream([
+      ...canvasStream.getVideoTracks(),
+      ...dest.stream.getAudioTracks(),
+    ]);
+
+    const preferredMime = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']
+      .find((m) => MediaRecorder.isTypeSupported(m));
+    const recorder = preferredMime
+      ? new MediaRecorder(stream, { mimeType: preferredMime, videoBitsPerSecond: 250000 })
+      : new MediaRecorder(stream);
+
     const chunks = [];
     let recErr = null;
     recorder.onerror = (e) => {
@@ -53,13 +89,22 @@ async function createSampleWebmFile(page, targetPath) {
       };
     });
 
-    recorder.start(250);
-    await new Promise((r) => setTimeout(r, 2200));
+    recorder.start(200);
+    await new Promise((r) => setTimeout(r, 1800));
     if (recorder.state !== 'inactive') {
+      try {
+        recorder.requestData();
+      } catch {
+        // Ignore
+      }
       recorder.stop();
     }
     const res = await done;
+    window.clearInterval(timer);
+    osc.stop();
+    await ac.close().catch(() => {});
     stream.getTracks().forEach((t) => t.stop());
+    canvas.remove();
     return res;
   });
 
@@ -106,6 +151,7 @@ async function run() {
       executablePath: CHROME_PATH,
       headless: true,
       args: [
+        '--disable-gpu',
         '--use-fake-ui-for-media-stream',
         '--use-fake-device-for-media-stream',
         '--autoplay-policy=no-user-gesture-required',
@@ -115,7 +161,7 @@ async function run() {
     const ctxA = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ['camera', 'microphone'] });
     // Generate valid sample WebM movie before opening second browser context
     const prepPage = await ctxA.newPage();
-    await prepPage.goto(`${BASE_URL}/api/health`);
+    await prepPage.goto(`${BASE_URL}/`);
     await prepPage.bringToFront();
     await createSampleWebmFile(prepPage, sampleVideoPath);
     await prepPage.close();
@@ -134,7 +180,7 @@ async function run() {
     log('1. Testing Partner A signup & private room creation...');
     await pageA.goto(`${BASE_URL}/auth?mode=register`);
     await pageA.getByPlaceholder('e.g. Maya').fill('Alok');
-    await pageA.getByPlaceholder('e.g. Paris, FR').fill('Bengaluru');
+    await pageA.getByPlaceholder('e.g. Mumbai').fill('Bengaluru');
     await pageA.getByPlaceholder('you@example.com').fill(emailA);
     await pageA.getByPlaceholder('At least 6 characters').fill('secret123');
     await pageA.locator('form').getByRole('button', { name: 'Create Account' }).click();
@@ -152,7 +198,7 @@ async function run() {
     log('2. Testing Partner B signup & joining room via invite code...');
     await pageB.goto(`${BASE_URL}/auth?mode=register`);
     await pageB.getByPlaceholder('e.g. Maya').fill('Maya');
-    await pageB.getByPlaceholder('e.g. Paris, FR').fill('London');
+    await pageB.getByPlaceholder('e.g. Mumbai').fill('London');
     await pageB.getByPlaceholder('you@example.com').fill(emailB);
     await pageB.getByPlaceholder('At least 6 characters').fill('secret123');
     await pageB.locator('form').getByRole('button', { name: 'Create Account' }).click();
@@ -168,7 +214,12 @@ async function run() {
     const regC = await fetch(`${BASE_URL}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: emailC, password: 'secret123', displayName: 'ThirdUser' }),
+      body: JSON.stringify({
+        email: emailC,
+        password: 'secret123',
+        displayName: 'ThirdUser',
+        recoveryPin: '654321',
+      }),
     });
     const regCJson = await regC.json();
     const joinC = await fetch(`${BASE_URL}/api/rooms/join`, {
@@ -181,6 +232,28 @@ async function run() {
     });
     assert.equal(joinC.status, 403, 'Expected 403 Forbidden for 3rd user trying to join full room');
     log('Verified: 3rd user strictly rejected with HTTP 403.');
+
+    // 3b. Forgot Password & 6-digit Backup PIN Reset Flow
+    log('3b. Testing Forgot Password + 6-digit Recovery PIN reset flow...');
+    const forgotRes = await fetch(`${BASE_URL}/api/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: emailC }),
+    });
+    assert.equal(forgotRes.status, 200, 'Expected forgot-password to return 200');
+    const resetRes = await fetch(`${BASE_URL}/api/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: emailC, code: '654321', newPassword: 'newpassword999' }),
+    });
+    assert.equal(resetRes.status, 200, 'Expected reset-password with Backup PIN to succeed');
+    const reloginRes = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: emailC, password: 'newpassword999' }),
+    });
+    assert.equal(reloginRes.status, 200, 'Expected login with updated password to succeed');
+    log('Verified: Forgot Password + 6-digit Recovery PIN reset works end-to-end!');
 
     // 4. Both enter Watch Room -> Test Chat, Typing, Read Receipts & Romantic Heart Bursts
     log('4. Testing real-time chat, read receipts & romantic heart bursts...');
@@ -261,31 +334,81 @@ async function run() {
     await pageA.waitForSelector('text=Call Status: connected', { timeout: 20000 });
     await pageB.waitForSelector('text=Call Status: connected', { timeout: 20000 });
 
-    // Wait for remote video frames to decode on both Partner A and Partner B
+    // Wait for remote video frames & persistent top-level call audio element on both partners
     await pageA.waitForFunction(() => {
       const vids = Array.from(document.querySelectorAll('video'));
-      return vids.some((v) => !v.muted && v.srcObject && v.videoWidth > 0);
+      const aud = document.querySelector('audio[data-persistent-call-audio="true"]');
+      return (
+        Boolean(aud && aud.srcObject) &&
+        vids.some((v) => v.dataset.remoteCallVideo === 'true' && v.srcObject && v.videoWidth > 0)
+      );
     }, null, { timeout: 15000 });
     await pageB.waitForFunction(() => {
       const vids = Array.from(document.querySelectorAll('video'));
-      return vids.some((v) => !v.muted && v.srcObject && v.videoWidth > 0);
+      const aud = document.querySelector('audio[data-persistent-call-audio="true"]');
+      return (
+        Boolean(aud && aud.srcObject) &&
+        vids.some((v) => v.dataset.remoteCallVideo === 'true' && v.srcObject && v.videoWidth > 0)
+      );
     }, null, { timeout: 15000 });
-    log('Live WebRTC P2P Video Call connected with live video frames in both directions!');
+    log('Live WebRTC P2P Video Call connected with live video frames & persistent audio in both directions!');
+
+    // 6b. Minimize call -> Mini Call Bubble stays visible & audio stays mounted across client-side SPA routes
+    log('6b. Testing call minimize into floating Mini Bubble + Bollywood Music Lounge & Games Hub sync...');
+    await pageA.getByTestId('minimize-call-to-bubble').click();
+    await pageA.waitForSelector('[data-testid="mini-call-bubble"]', { timeout: 10000 });
+    await pageA.getByRole('button', { name: /Music Lounge/i }).click();
+    await pageB.getByRole('button', { name: /Music Lounge/i }).click();
+    await pageA.waitForSelector('[data-testid="mini-call-bubble"]', { timeout: 10000 });
+
+    const audioAliveInMusic = await pageA.evaluate(() => {
+      const aud = document.querySelector('audio[data-persistent-call-audio="true"]');
+      const stream = aud && aud.srcObject;
+      return Boolean(stream && typeof stream.getAudioTracks === 'function' && stream.getAudioTracks().some((t) => t.enabled));
+    });
+    assert(audioAliveInMusic, 'Expected remote call audio stream to remain mounted & enabled while browsing Music Lounge');
+
+    await pageA.getByRole('button', { name: /90s Bollywood Romance/i }).click();
+    await pageB.waitForSelector('text=Tujhe Dekha To', { timeout: 10000 });
+
+    await pageA.getByRole('button', { name: /^Games$/i }).click();
+    await pageB.getByRole('button', { name: /^Games$/i }).click();
+    await pageA.waitForSelector('[data-testid="mini-call-bubble"]', { timeout: 10000 });
+    const audioAliveInGames = await pageA.evaluate(() => {
+      const aud = document.querySelector('audio[data-persistent-call-audio="true"]');
+      return Boolean(aud && aud.srcObject);
+    });
+    assert(audioAliveInGames, 'Expected remote call audio stream to remain mounted while browsing Games Hub');
+
+    await pageA.getByRole('button', { name: /Deal UNO Game/i }).click();
+    await pageB.waitForSelector('text=Your Hand (7)', { timeout: 10000 });
+    await pageA.waitForSelector('text=DRAW', { timeout: 10000 });
+    await pageA.getByRole('button', { name: /Tic-Tac-Toe Glow/i }).click();
+    await pageB.getByRole('button', { name: /Tic-Tac-Toe Glow/i }).click();
+    await pageA.waitForSelector('text=Tic-Tac-Toe Glow', { timeout: 10000 });
+    log('Verified: Minimized call audio stays alive across Music Lounge & Couple UNO / Tic-Tac-Toe!');
 
     // 7. YouTube Watch Party queue sync + Date Night + Memories
     log('7. Testing YouTube Watch Party queue sync, Date Night & Memories...');
     await pageA.goto(`${BASE_URL}/room/youtube`);
     await pageB.goto(`${BASE_URL}/room/youtube`);
+    await pageA.waitForSelector('text=Live Sync Ready', { timeout: 15000 });
+    await pageB.waitForSelector('text=Live Sync Ready', { timeout: 15000 });
 
     await pageA.getByPlaceholder('https://www.youtube.com/watch?v=...').fill('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
     await pageA.getByRole('button', { name: 'Queue' }).click();
-    await pageB.waitForSelector('text=Up Next Queue');
+    await pageB.locator('text=Up Next Queue').locator('..').locator('..').filter({ hasText: '1' }).waitFor({ timeout: 10000 });
     const queueBadgeB = await pageB.locator('text=Up Next Queue').locator('..').locator('..').textContent();
     assert(queueBadgeB && queueBadgeB.includes('1'), 'Expected Partner B YouTube queue count to sync to 1');
 
     // Date Night game prompt sync & simultaneous reveal
-    await pageA.goto(`${BASE_URL}/date-night`);
-    await pageB.goto(`${BASE_URL}/date-night`);
+    const promptsPromiseA = pageA.waitForResponse(
+      (r) => r.url().includes('/api/date-night/prompts') && r.ok(),
+      { timeout: 15000 }
+    );
+    await pageA.locator('header a[href="/date-night"]').first().click();
+    await pageB.locator('header a[href="/date-night"]').first().click();
+    await promptsPromiseA;
     await pageA.getByRole('button', { name: 'Would You Rather' }).click();
     await pageB.waitForSelector('text=Next Card', { timeout: 10000 });
 
@@ -324,6 +447,27 @@ async function run() {
     const rawPathOnly = memImgSrc.split('?')[0];
     const unauthImgRes = await fetch(`${BASE_URL}${rawPathOnly}`);
     assert.equal(unauthImgRes.status, 401, 'Uploaded memory file must reject unauthenticated requests');
+
+    // Verify Polaroid Wall toggle & Export Collage
+    await pageA.getByTestId('polaroid-toggle').click();
+    await pageA.waitForSelector('[data-testid="polaroid-wall"]');
+    await pageA.waitForSelector('[data-testid="export-collage-btn"]');
+
+    // 7b. Love Flame Couple Streak Check-in (both partners) & 1080x1920 Share Story Card Modal
+    log('7b. Testing Love Flame Couple Streak check-in & Share Story Card modal...');
+    await pageA.goto(`${BASE_URL}/dashboard`);
+    await pageB.goto(`${BASE_URL}/dashboard`);
+    await pageA.getByRole('button', { name: /1-Tap Heartbeat Pulse/i }).click();
+    await pageA.getByRole('button', { name: /Send 1-Tap Heartbeat/i }).click();
+    await pageA.waitForSelector('text=You completed today’s ritual!', { timeout: 10000 });
+    await pageB.getByRole('button', { name: /1-Tap Heartbeat Pulse/i }).click();
+    await pageB.getByRole('button', { name: /Send 1-Tap Heartbeat/i }).click();
+    await pageA.waitForSelector('text=Today’s flame is burning bright!', { timeout: 10000 });
+    await pageA.getByTestId('open-share-card-btn').click();
+    await pageA.waitForSelector('[data-testid="share-story-modal"]');
+    await pageA.waitForSelector('[data-testid="share-story-canvas"]');
+    await pageA.getByLabel('Close share card modal').click();
+    log('Verified: Love Flame Streak (both partners) & Share Story Card canvas verified!');
 
     // 8. Network reconnection / reload persistence & Mobile responsiveness check
     log('8. Testing network reconnection, reload persistence & mobile viewport responsiveness...');

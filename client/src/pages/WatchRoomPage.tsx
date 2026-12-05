@@ -5,10 +5,13 @@ import {
   CameraOff,
   Clock,
   Film,
+  Gamepad2,
   Heart,
   Maximize2,
   Mic,
   MicOff,
+  Minimize2,
+  Music2,
   Pause,
   PictureInPicture2,
   Play,
@@ -27,6 +30,8 @@ import { LocalMoviePlayer } from '../components/watch/LocalMoviePlayer';
 import { YouTubePlayer } from '../components/watch/YouTubePlayer';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { InteractionDock } from '../components/romantic/InteractionDock';
+import { BollywoodMusicLounge } from '../components/music/BollywoodMusicLounge';
+import { GamesHub } from '../components/games/GamesHub';
 
 function formatTimer(seconds: number): string {
   const hrs = Math.floor(seconds / 3600);
@@ -37,7 +42,8 @@ function formatTimer(seconds: number): string {
 
 function VideoCallStage() {
   const { user, room } = useAuth();
-  const { call, partner, partnerOnline } = useRoom();
+  const { call, partner, partnerOnline, setCallMinimized } = useRoom();
+  const navigate = useNavigate();
   const localRef = useRef<HTMLVideoElement | null>(null);
   const remoteRef = useRef<HTMLVideoElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -118,6 +124,8 @@ function VideoCallStage() {
             ref={remoteRef}
             autoPlay
             playsInline
+            muted
+            data-remote-call-video="true"
             className={`h-full w-full object-cover ${call.remoteStream ? 'opacity-100' : 'opacity-0'}`}
           />
           {!call.remoteStream && (
@@ -240,6 +248,19 @@ function VideoCallStage() {
 
             <button
               type="button"
+              onClick={() => {
+                setCallMinimized(true);
+                navigate('/room');
+              }}
+              data-testid="minimize-call-to-bubble"
+              className="inline-flex items-center gap-2 rounded-2xl bg-white/15 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/25 cursor-pointer"
+            >
+              <Minimize2 className="h-4 w-4" />
+              Mini Bubble
+            </button>
+
+            <button
+              type="button"
               onClick={() => void handleFullscreen()}
               className="inline-flex items-center gap-2 rounded-2xl bg-white/15 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/25 cursor-pointer"
             >
@@ -265,7 +286,7 @@ function VideoCallStage() {
 export function WatchRoomPage({
   initialView = 'auto',
 }: {
-  initialView?: 'auto' | 'movie' | 'youtube' | 'call';
+  initialView?: 'auto' | 'movie' | 'youtube' | 'call' | 'music' | 'games';
 }) {
   const { room } = useAuth();
   const {
@@ -324,7 +345,15 @@ export function WatchRoomPage({
   }
 
   const activeStage =
-    initialView === 'call' ? 'call' : watchMode === 'local' ? 'movie' : 'youtube';
+    initialView === 'call'
+      ? 'call'
+      : initialView === 'music'
+        ? 'music'
+        : initialView === 'games'
+          ? 'games'
+          : watchMode === 'local'
+            ? 'movie'
+            : 'youtube';
 
   return (
     <div className="space-y-4">
@@ -365,7 +394,9 @@ export function WatchRoomPage({
               type="button"
               onClick={() => {
                 setWatchMode('local');
-                if (initialView === 'call') navigate('/room/movie');
+                if (initialView === 'call' || initialView === 'music' || initialView === 'games') {
+                  navigate('/room/movie');
+                }
               }}
               className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-semibold transition cursor-pointer ${
                 activeStage === 'movie'
@@ -379,7 +410,9 @@ export function WatchRoomPage({
               type="button"
               onClick={() => {
                 setWatchMode('youtube');
-                if (initialView === 'call') navigate('/room/youtube');
+                if (initialView === 'call' || initialView === 'music' || initialView === 'games') {
+                  navigate('/room/youtube');
+                }
               }}
               className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-semibold transition cursor-pointer ${
                 activeStage === 'youtube'
@@ -399,6 +432,28 @@ export function WatchRoomPage({
               }`}
             >
               <Video className="h-3.5 w-3.5" /> Video Call
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/room/music')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-semibold transition cursor-pointer ${
+                activeStage === 'music'
+                  ? 'bg-white text-rose-950 shadow-sm'
+                  : 'text-rose-700'
+              }`}
+            >
+              <Music2 className="h-3.5 w-3.5" /> Music Lounge
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/room/games')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-semibold transition cursor-pointer ${
+                activeStage === 'games'
+                  ? 'bg-white text-rose-950 shadow-sm'
+                  : 'text-rose-700'
+              }`}
+            >
+              <Gamepad2 className="h-3.5 w-3.5" /> Games
             </button>
           </div>
 
@@ -437,6 +492,10 @@ export function WatchRoomPage({
             <VideoCallStage />
           ) : activeStage === 'movie' ? (
             <LocalMoviePlayer />
+          ) : activeStage === 'music' ? (
+            <BollywoodMusicLounge />
+          ) : activeStage === 'games' ? (
+            <GamesHub />
           ) : (
             <YouTubePlayer />
           )}

@@ -1,9 +1,42 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Calendar, Camera, Heart, MapPin, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import {
+  Calendar,
+  Camera,
+  Download,
+  Heart,
+  Image as ImageIcon,
+  LayoutGrid,
+  MapPin,
+  Plus,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest, withAuthUrl } from '../lib/api';
 import type { MemoryItem } from '../types';
+
+async function loadBitmap(url: string): Promise<ImageBitmap | HTMLImageElement> {
+  const res = await fetch(url, { credentials: 'include' });
+  const blob = await res.blob();
+  if ('createImageBitmap' in window) {
+    return createImageBitmap(blob);
+  }
+  const objectUrl = URL.createObjectURL(blob);
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(img);
+    };
+    img.onerror = reject;
+    img.src = objectUrl;
+  });
+}
+
+const POLAROID_TILTS = ['-rotate-2', 'rotate-1', '-rotate-1', 'rotate-2', 'rotate-1', '-rotate-2'];
 
 export function MemoriesPage() {
   const { room } = useAuth();
@@ -19,6 +52,9 @@ export function MemoriesPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<MemoryItem | null>(null);
+  const [viewMode, setViewMode] = useState<'grid' | 'polaroid'>('grid');
+  const [exportingCollage, setExportingCollage] = useState(false);
+  const [collageStatus, setCollageStatus] = useState<string | null>(null);
 
   useEffect(() => {
     if (!room) return;
@@ -92,6 +128,118 @@ export function MemoriesPage() {
 
   const visible = filterMilestones ? memories.filter((m) => m.isMilestone) : memories;
 
+  const handleExportCollage = async () => {
+    const picked = [...visible]
+      .sort((a, b) => Number(b.isMilestone) - Number(a.isMilestone))
+      .slice(0, 4);
+    if (picked.length === 0) return;
+    setExportingCollage(true);
+    setCollageStatus(null);
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1200;
+      canvas.height = 1500;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      // Dreamy pastel background
+      const grad = ctx.createLinearGradient(0, 0, 1200, 1500);
+      grad.addColorStop(0, '#fff1f5');
+      grad.addColorStop(0.5, '#fce7f3');
+      grad.addColorStop(1, '#f3e8ff');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 1200, 1500);
+
+      // Header
+      ctx.fillStyle = '#4c0519';
+      ctx.font = '700 54px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${room.coupleNickname || room.name} ❤️`, 600, 115);
+
+      ctx.fillStyle = '#be123c';
+      ctx.font = '600 24px "Segoe UI", sans-serif';
+      ctx.fillText('OUR SHARED POLAROID COLLAGE', 600, 160);
+
+      const slots = [
+        { cx: 340, cy: 460, rot: -0.05 },
+        { cx: 860, cy: 480, rot: 0.045 },
+        { cx: 350, cy: 1030, rot: 0.035 },
+        { cx: 855, cy: 1015, rot: -0.045 },
+      ];
+
+      for (let i = 0; i < picked.length; i++) {
+        const mem = picked[i];
+        const slot = slots[i];
+        const img = await loadBitmap(withAuthUrl(mem.imageUrl));
+        const imgW = 'naturalWidth' in img ? img.naturalWidth : img.width;
+        const imgH = 'naturalHeight' in img ? img.naturalHeight : img.height;
+
+        ctx.save();
+        ctx.translate(slot.cx, slot.cy);
+        ctx.rotate(slot.rot);
+
+        // Soft Polaroid shadow + card
+        ctx.shadowColor = 'rgba(136, 19, 55, 0.18)';
+        ctx.shadowBlur = 28;
+        ctx.shadowOffsetY = 12;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-210, -240, 420, 495);
+
+        ctx.shadowColor = 'transparent';
+        ctx.fillStyle = '#fce7f3';
+        ctx.fillRect(-182, -212, 364, 340);
+
+        // Object-fit cover crop
+        const targetRatio = 364 / 340;
+        const srcRatio = imgW / Math.max(1, imgH);
+        let sx = 0;
+        let sy = 0;
+        let sw = imgW;
+        let sh = imgH;
+        if (srcRatio > targetRatio) {
+          sw = imgH * targetRatio;
+          sx = (imgW - sw) / 2;
+        } else {
+          sh = imgW / targetRatio;
+          sy = (imgH - sh) / 2;
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, -182, -212, 364, 340);
+
+        // Washi tape strip on top edge
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(244, 114, 182, 0.45)' : 'rgba(192, 132, 252, 0.45)';
+        ctx.fillRect(-55, -258, 110, 32);
+
+        // Handwritten caption on bottom Polaroid lip
+        ctx.fillStyle = '#4c0519';
+        ctx.font = '700 28px Georgia, serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(mem.title.slice(0, 22), 0, 178);
+
+        ctx.fillStyle = '#be123c';
+        ctx.font = '500 18px "Segoe UI", sans-serif';
+        ctx.fillText(new Date(mem.specialDate).toLocaleDateString(), 0, 214);
+        ctx.restore();
+      }
+
+      // Subtle footer watermark
+      ctx.fillStyle = '#9f1239';
+      ctx.font = '700 24px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Made on TOGETHERLY ❤️', 600, 1435);
+
+      const url = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'togetherly-polaroid-collage.png';
+      a.click();
+      setCollageStatus('Saved Polaroid Collage PNG!');
+    } catch {
+      setCollageStatus('Could not render one of the photos into the collage.');
+    } finally {
+      setExportingCollage(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="glass-panel flex flex-wrap items-center justify-between gap-4 rounded-3xl p-6">
@@ -103,6 +251,43 @@ export function MemoriesPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-2xl bg-rose-100/70 p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode('grid')}
+              className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 font-semibold transition cursor-pointer ${
+                viewMode === 'grid' ? 'bg-white text-rose-950 shadow-sm' : 'text-rose-700'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Grid
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('polaroid')}
+              data-testid="polaroid-toggle"
+              className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 font-semibold transition cursor-pointer ${
+                viewMode === 'polaroid' ? 'bg-white text-rose-950 shadow-sm' : 'text-rose-700'
+              }`}
+            >
+              <ImageIcon className="h-3.5 w-3.5" />
+              Polaroid Wall
+            </button>
+          </div>
+
+          {visible.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleExportCollage()}
+              disabled={exportingCollage}
+              data-testid="export-collage-btn"
+              className="inline-flex items-center gap-1.5 rounded-2xl bg-white/85 px-4 py-2.5 text-xs font-semibold text-rose-800 ring-1 ring-rose-200 hover:bg-white disabled:opacity-50 cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {exportingCollage ? 'Rendering...' : 'Export Collage'}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setFilterMilestones((v) => !v)}
@@ -126,6 +311,12 @@ export function MemoriesPage() {
           </button>
         </div>
       </div>
+
+      {collageStatus && (
+        <div className="rounded-2xl bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
+          {collageStatus}
+        </div>
+      )}
 
       {showAdd && (
         <form
@@ -243,6 +434,53 @@ export function MemoriesPage() {
           <p className="mt-1 text-xs text-rose-600">
             Click &ldquo;Add Memory&rdquo; above to upload your first photo and special date together.
           </p>
+        </div>
+      ) : viewMode === 'polaroid' ? (
+        <div
+          data-testid="polaroid-wall"
+          className="rounded-[2rem] bg-gradient-to-br from-rose-50/90 via-pink-50/80 to-violet-50/90 p-6 ring-1 ring-rose-200/70 sm:p-8"
+        >
+          <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-3">
+            {visible.map((m, idx) => (
+              <div
+                key={m.id}
+                className={`group relative bg-white p-3.5 pb-6 shadow-xl ring-1 ring-rose-100 transition duration-300 hover:z-10 hover:rotate-0 hover:scale-[1.03] ${
+                  POLAROID_TILTS[idx % POLAROID_TILTS.length]
+                }`}
+              >
+                <div className="pointer-events-none absolute -top-2.5 left-1/2 h-5 w-20 -translate-x-1/2 -rotate-2 bg-rose-300/60 backdrop-blur-xs" />
+                <div className="relative aspect-square overflow-hidden bg-rose-100">
+                  <img
+                    src={withAuthUrl(m.imageUrl)}
+                    alt={m.title}
+                    onClick={() => setLightbox(m)}
+                    className="h-full w-full cursor-pointer object-cover"
+                  />
+                  {m.isMilestone && (
+                    <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-rose-500 to-violet-500 px-2.5 py-0.5 text-[10px] font-bold text-white shadow">
+                      <Sparkles className="h-2.5 w-2.5" /> Milestone
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete(m.id)}
+                    className="absolute top-2.5 right-2.5 rounded-full bg-black/45 p-1.5 text-white opacity-0 transition group-hover:opacity-100 hover:bg-rose-600 cursor-pointer"
+                    title="Delete memory"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="pt-3 text-center">
+                  <h3 className="font-romantic text-2xl font-bold text-rose-950">{m.title}</h3>
+                  {m.caption && <p className="mt-0.5 text-xs italic text-rose-700/85">{m.caption}</p>}
+                  <p className="mt-2 text-[10px] font-semibold tracking-wider text-rose-400 uppercase">
+                    {new Date(m.specialDate).toLocaleDateString()}
+                    {m.location ? ` • ${m.location}` : ''}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">

@@ -23,6 +23,8 @@ import { FloatingMusicPlayer } from './FloatingMusicPlayer';
 import { FloatingVideoWindows } from '../call/FloatingVideoWindows';
 import { HeartBurstOverlay } from '../romantic/HeartBurstOverlay';
 import { HandHoldingModal } from '../romantic/HandHoldingModal';
+import { InstallAppBanner } from '../pwa/InstallAppBanner';
+import { Music2, Gamepad2 } from 'lucide-react';
 
 const NAV_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -30,6 +32,8 @@ const NAV_ITEMS = [
   { to: '/room/movie', label: 'Movies', icon: Film },
   { to: '/room/youtube', label: 'YouTube', icon: Youtube },
   { to: '/room/call', label: 'Video Call', icon: Video },
+  { to: '/room/music', label: 'Music', icon: Music2 },
+  { to: '/room/games', label: 'Games', icon: Gamepad2 },
   { to: '/chat', label: 'Chat', icon: MessageCircleHeart },
   { to: '/date-night', label: 'Date Night', icon: Sparkles },
   { to: '/memories', label: 'Memories', icon: Camera },
@@ -180,6 +184,7 @@ export function AppShell() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6">
+        <InstallAppBanner />
         <Outlet />
       </main>
 

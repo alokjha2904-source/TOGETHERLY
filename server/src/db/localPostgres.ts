@@ -26,6 +26,7 @@ type EmbeddedPostgresConstructor = new (options: {
   password: string;
   port: number;
   persistent: boolean;
+  initdbFlags?: string[];
   onLog?: (msg: string) => void;
   onError?: (err: unknown) => void;
 }) => EmbeddedPostgresInstance;
@@ -148,6 +149,7 @@ export async function ensureDatabaseReady(): Promise<{ mode: 'external' | 'embed
       password: 'postgres',
       port: pgPort,
       persistent: true,
+      initdbFlags: ['--encoding=UTF8', '--locale=C'],
       onLog: () => {},
       onError: (err: unknown) => {
         console.error('[EmbeddedPostgres]', err);

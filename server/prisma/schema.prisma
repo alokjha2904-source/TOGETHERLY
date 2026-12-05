@@ -8,24 +8,29 @@ datasource db {
 }
 
 model User {
-  id            String   @id @default(cuid())
-  email         String   @unique
-  passwordHash  String
-  displayName   String
-  avatarUrl     String?
-  bio           String?
-  locationLabel String?
-  timezone      String?  @default("UTC")
-  statusMessage String?  @default("Thinking of you")
-  lastActiveAt  DateTime @default(now())
-  roomId        String?
-  room          Room?    @relation("RoomMembers", fields: [roomId], references: [id], onDelete: SetNull)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id                     String    @id @default(cuid())
+  email                  String    @unique
+  passwordHash           String
+  displayName            String
+  avatarUrl              String?
+  bio                    String?
+  locationLabel          String?
+  timezone               String?   @default("UTC")
+  statusMessage          String?   @default("Thinking of you")
+  lastActiveAt           DateTime  @default(now())
+  recoveryPinHash        String?
+  passwordResetCodeHash  String?
+  passwordResetExpiresAt DateTime?
+  passwordResetAttempts  Int       @default(0)
+  roomId                 String?
+  room                   Room?     @relation("RoomMembers", fields: [roomId], references: [id], onDelete: SetNull)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
   messages         Message[]
   uploadedMemories Memory[]
   startedDates     DateNightSession[]
+  dailyCheckIns    DailyCheckIn[]
 }
 
 model Room {
@@ -53,6 +58,55 @@ model Room {
   memories         Memory[]
   dateNightLogs    DateNightSession[]
   watchSessions    WatchSession[]
+  streak           Streak?
+  dailyCheckIns    DailyCheckIn[]
+  streakMilestones StreakMilestone[]
+}
+
+model Streak {
+  id               String    @id @default(cuid())
+  roomId           String    @unique
+  room             Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  currentStreak    Int       @default(0)
+  longestStreak    Int       @default(0)
+  freezeShields    Int       @default(1)
+  lastIgnitedDate  String?
+  lastFrozenDate   String?
+  flameStage       String    @default("spark") // spark | warm-flame | rose-gold | eternal-aurora
+  unlockedBadges   Json      @default("[]")
+  activeThemeBadge String?
+  lastNudgeAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+model DailyCheckIn {
+  id         String   @id @default(cuid())
+  roomId     String
+  room       Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dateKey    String   // YYYY-MM-DD (UTC or room date)
+  ritualType String   // question | pulse | mood-snap
+  answerText String?
+  moodEmoji  String?
+  photoUrl   String?
+  createdAt  DateTime @default(now())
+
+  @@unique([roomId, userId, dateKey])
+  @@index([roomId, dateKey])
+}
+
+model StreakMilestone {
+  id            String   @id @default(cuid())
+  roomId        String
+  room          Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  milestoneDays Int
+  badgeKey      String
+  badgeTitle    String
+  unlockedAt    DateTime @default(now())
+
+  @@unique([roomId, milestoneDays])
 }
 
 model Message {

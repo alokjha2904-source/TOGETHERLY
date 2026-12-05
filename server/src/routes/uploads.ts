@@ -44,11 +44,17 @@ router.get('/:folder/:filename', requireAuth, async (req: AuthenticatedRequest, 
       if (avatarOwner) {
         authorized = true;
       } else if (roomId) {
-        const memory = await prisma.memory.findFirst({
-          where: { roomId, imageUrl: mediaUrl },
-          select: { id: true },
-        });
-        if (memory) authorized = true;
+        const [memory, checkIn] = await Promise.all([
+          prisma.memory.findFirst({
+            where: { roomId, imageUrl: mediaUrl },
+            select: { id: true },
+          }),
+          prisma.dailyCheckIn.findFirst({
+            where: { roomId, photoUrl: mediaUrl },
+            select: { id: true },
+          }),
+        ]);
+        if (memory || checkIn) authorized = true;
       }
     } else if (folder === 'chat' && roomId) {
       const msg = await prisma.message.findFirst({

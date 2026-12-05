@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   CalendarHeart,
@@ -8,10 +8,13 @@ import {
   Clock,
   Copy,
   Film,
+  Gamepad2,
   Heart,
   KeyRound,
   MessageCircleHeart,
+  Music2,
   PlusCircle,
+  Share2,
   Sparkles,
   Tv,
   Users,
@@ -21,6 +24,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useRoom } from '../context/RoomContext';
 import { apiRequest, withAuthUrl } from '../lib/api';
+import { LoveFlameCard } from '../components/streak/LoveFlameCard';
+import { ShareCardModal } from '../components/viral/ShareCardModal';
 import type { DashboardData, Room } from '../types';
 
 function AnimatedCounter({ value, suffix = '' }: { value: number; suffix?: string }) {
@@ -58,18 +63,31 @@ function formatWatchDuration(totalSeconds: number): string {
 
 export function DashboardPage() {
   const { user, room, refreshMe } = useAuth();
-  const { partner, partnerOnline } = useRoom();
+  const { partner, partnerOnline, games } = useRoom();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [roomName, setRoomName] = useState('Our Cozy Sanctuary');
   const [coupleNickname, setCoupleNickname] = useState('');
   const [startDate, setStartDate] = useState('');
-  const [inviteInput, setInviteInput] = useState('');
+  const [inviteInput, setInviteInput] = useState(() => {
+    const q = new URLSearchParams(window.location.search).get('join');
+    return q ? q.trim().toUpperCase() : '';
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [shareCardOpen, setShareCardOpen] = useState(false);
   const [countdownText, setCountdownText] = useState('Set anniversary in Settings');
+
+  useEffect(() => {
+    const joinParam = searchParams.get('join');
+    if (joinParam && !inviteInput) {
+      setInviteInput(joinParam.trim().toUpperCase());
+    }
+  }, [searchParams, inviteInput]);
 
   const loadDashboard = async () => {
     try {
@@ -155,6 +173,24 @@ export function DashboardPage() {
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
+
+  const inviteDeepLink = room
+    ? `${window.location.origin}/auth?mode=register&join=${encodeURIComponent(room.inviteCode)}`
+    : `${window.location.origin}/auth?mode=register`;
+
+  const copyInviteLink = async () => {
+    await navigator.clipboard.writeText(inviteDeepLink).catch(() => {});
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 1800);
+  };
+
+  const whatsappInviteHref = room
+    ? `https://wa.me/?text=${encodeURIComponent(
+        `Come join our private space on TOGETHERLY ❤️ Use invite code ${room.inviteCode} or open: ${inviteDeepLink}`
+      )}`
+    : `https://wa.me/?text=${encodeURIComponent(
+        `Let's create our private room on TOGETHERLY ❤️ Join here: ${inviteDeepLink}`
+      )}`;
 
   // Onboarding Create / Join Private Room View
   if (!room) {
@@ -273,6 +309,15 @@ export function DashboardPage() {
               <div className="mt-4 rounded-2xl bg-rose-50/80 p-4 text-xs text-rose-700">
                 Only two members can ever belong to one room. Once both of you join, your private room unlocks watch parties, live calls, chat, and shared memories.
               </div>
+              <a
+                href={whatsappInviteHref}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500/15 px-4 py-2.5 text-xs font-bold text-emerald-800 ring-1 ring-emerald-300 transition hover:bg-emerald-500/25"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                Ask Partner for Invite on WhatsApp
+              </a>
             </div>
 
             <button
@@ -321,35 +366,70 @@ export function DashboardPage() {
             )}
           </div>
 
-          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-            <div className="rounded-2xl bg-white/85 px-4 py-3 ring-1 ring-rose-200/80">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-rose-500">
-                Private Invite Code
-              </p>
-              <div className="mt-0.5 flex items-center gap-2">
-                <span className="font-mono text-base font-bold tracking-wider text-rose-950">
-                  {room.inviteCode}
-                </span>
-                <button
-                  onClick={() => void copyInvite()}
-                  className="rounded-lg p-1 text-rose-600 hover:bg-rose-100 cursor-pointer"
-                  title="Copy invite code"
-                >
-                  {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
-                </button>
+          <div className="flex flex-col items-start gap-2.5 sm:items-end">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="rounded-2xl bg-white/85 px-4 py-3 ring-1 ring-rose-200/80">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-rose-500">
+                  Private Invite Code
+                </p>
+                <div className="mt-0.5 flex items-center gap-2">
+                  <span className="font-mono text-base font-bold tracking-wider text-rose-950">
+                    {room.inviteCode}
+                  </span>
+                  <button
+                    onClick={() => void copyInvite()}
+                    className="rounded-lg p-1 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                    title="Copy invite code"
+                  >
+                    {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+                  </button>
+                </div>
               </div>
+
+              <button
+                onClick={() => navigate('/room')}
+                className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-rose-500 via-pink-500 to-violet-500 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-rose-300/60 transition hover:scale-[1.02] cursor-pointer"
+              >
+                <Tv className="h-4 w-4" />
+                Enter Watch Room
+              </button>
             </div>
 
-            <button
-              onClick={() => navigate('/room')}
-              className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-rose-500 via-pink-500 to-violet-500 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-rose-300/60 transition hover:scale-[1.02] cursor-pointer"
-            >
-              <Tv className="h-4 w-4" />
-              Enter Watch Room
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={whatsappInviteHref}
+                target="_blank"
+                rel="noreferrer"
+                data-testid="whatsapp-invite-link"
+                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-600"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                Invite Partner on WhatsApp
+              </a>
+              <button
+                type="button"
+                onClick={() => void copyInviteLink()}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3.5 py-1.5 text-xs font-semibold text-rose-800 ring-1 ring-rose-200 hover:bg-white cursor-pointer"
+              >
+                {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedLink ? 'Invite Link Copied!' : 'Copy Join Link'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShareCardOpen(true)}
+                data-testid="open-share-card-btn"
+                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-violet-500 to-rose-500 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:opacity-95 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Milestone Card
+              </button>
+            </div>
           </div>
         </div>
       </motion.div>
+
+      {/* Couple Streak "Love Flame & Daily Rituals" */}
+      <LoveFlameCard onOpenShareCard={() => setShareCardOpen(true)} />
 
       {/* Love Dashboard Metric Cards */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -424,6 +504,20 @@ export function DashboardPage() {
             title: 'Live Video Call',
             desc: 'Open your private HD video lounge with camera & audio controls.',
             gradient: 'from-violet-500 to-pink-500',
+          },
+          {
+            to: '/room/music',
+            icon: Music2,
+            title: 'Bollywood Music Lounge',
+            desc: 'Synced romantic Bollywood stations, vinyl spin & vibe queue.',
+            gradient: 'from-rose-500 to-fuchsia-500',
+          },
+          {
+            to: '/room/games',
+            icon: Gamepad2,
+            title: 'Couple Games Hub',
+            desc: 'Play synced Couple UNO, Truth or Dare, Quiz, Draw & Glow.',
+            gradient: 'from-violet-500 to-rose-500',
           },
           {
             to: '/chat',
@@ -539,6 +633,16 @@ export function DashboardPage() {
           )}
         </div>
       </div>
+      <ShareCardModal
+        isOpen={shareCardOpen}
+        onClose={() => setShareCardOpen(false)}
+        daysTogether={stats?.daysTogether ?? 1}
+        compatibilityPct={
+          games?.quiz && games.quiz.totalAnswered > 0
+            ? Math.round((games.quiz.matchedCount / games.quiz.totalAnswered) * 100)
+            : 100
+        }
+      />
     </div>
   );
 }

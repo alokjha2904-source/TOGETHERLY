@@ -65,6 +65,7 @@ async function run() {
     password: 'postgres',
     port: PG_PORT,
     persistent: false,
+    initdbFlags: ['--encoding=UTF8', '--locale=C'],
     onLog: () => {},
   });
   await pg.initialise();

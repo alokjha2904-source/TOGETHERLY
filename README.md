@@ -87,3 +87,19 @@ TOGETHERLY runs as **one unified Node.js service** (`server/`) serving:
 - **P2P File Stream (WebRTC DataChannel):** Slices selected `.mp4`, `.webm`, or browser-supported `.mov` files into 64 KB binary chunks with `bufferedAmount` backpressure (2 MB high-water / 512 KB low-water). Once buffered on the guest browser, both partners can scrub/seek, pause, and adjust playback speed in sync. Best for files under ~500 MB–1 GB depending on browser RAM.
 - **Instant Stream Mode (`captureStream()` over WebRTC):** Captures live tracks from the host `<video>` element and streams directly via `RTCPeerConnection` with minimal memory footprint — ideal for multi-GB movies. Upload speed (5–15 Mbps for 1080p) governs stream clarity.
 - **GIF Search:** Uses built-in animated romantic SVG cards by default and optionally supports `TENOR_API_KEY`.
+
+---
+
+## Mobile App (PWA + Android APK via Capacitor)
+
+- **Installable PWA:** Serves [`manifest.webmanifest`](client/public/manifest.webmanifest), [`sw.js`](client/public/sw.js), safe-area inset support, mobile viewport lock, custom PNG icons, and an in-app install prompt banner.
+- **Password Recovery (SMTP + Backup PIN):** Configure optional `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` to email 6-digit OTPs, or use the built-in 6-digit Backup Recovery PIN (generated at signup or managed in Settings).
+- **Bollywood Music Lounge & Games Hub:** Synchronized romantic Bollywood stations (plus optional `YOUTUBE_API_KEY` search), Love Flame daily couple streaks with Freeze Shields, multiplayer Couple UNO, Truth or Dare, Compatibility Quiz, Tic-Tac-Toe Glow, Draw & Guess, 1080×1920 Milestone Share Cards, and Polaroid Wall Collage PNG export.
+- **Build Signed Android APK:**
+  1. Set `VITE_API_BASE_URL=https://<your-railway-domain>` when building the client bundle:
+     ```bash
+     npm --prefix client run build
+     npm --prefix client run cap:sync
+     npm --prefix client run cap:android
+     ```
+  2. In Android Studio, verify Camera, Microphone (`RECORD_AUDIO`), and Media/Storage permissions in `AndroidManifest.xml`, then run **Build → Generate Signed Bundle / APK**.

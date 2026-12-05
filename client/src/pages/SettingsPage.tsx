@@ -3,6 +3,7 @@ import {
   Bell,
   Copy,
   Heart,
+  KeyRound,
   LogOut,
   RefreshCw,
   Save,
@@ -43,6 +44,7 @@ export function SettingsPage() {
   });
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [backupPin, setBackupPin] = useState('');
 
   useEffect(() => {
     setDisplayName(user?.displayName || '');
@@ -355,6 +357,45 @@ export function SettingsPage() {
                 className="h-4 w-4 accent-rose-500"
               />
             </label>
+
+            <div className="rounded-2xl bg-white/75 p-4">
+              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-rose-900">
+                <KeyRound className="h-3.5 w-3.5 text-rose-500" />
+                Update 6-Digit Password Recovery PIN
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={backupPin}
+                  onChange={(e) => setBackupPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Enter 6 digits"
+                  className="flex-1 rounded-xl border border-rose-200 bg-white px-3 py-2 font-mono text-xs tracking-widest focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (backupPin.length !== 6) {
+                      setNotice('Recovery PIN must be exactly 6 digits.');
+                      return;
+                    }
+                    void apiRequest<{ message: string }>('/api/auth/recovery-pin', {
+                      method: 'PUT',
+                      body: JSON.stringify({ recoveryPin: backupPin }),
+                    })
+                      .then((r) => {
+                        setNotice(r.message);
+                        setBackupPin('');
+                      })
+                      .catch((err) => setNotice(err instanceof Error ? err.message : 'Failed'));
+                  }}
+                  className="rounded-xl bg-rose-500 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
+                >
+                  Save PIN
+                </button>
+              </div>
+            </div>
 
             <div className="rounded-2xl bg-white/75 p-4 text-xs text-rose-800">
               <div className="flex items-center gap-2 font-semibold text-rose-950">

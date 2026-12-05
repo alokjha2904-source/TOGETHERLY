@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   Camera,
@@ -17,9 +18,53 @@ import { useRoom } from '../../context/RoomContext';
 import { useAuth } from '../../context/AuthContext';
 import { withAuthUrl } from '../../lib/api';
 
+function AvatarCircle({
+  name,
+  avatarUrl,
+  speaking,
+  size = 'h-9 w-9',
+}: {
+  name: string;
+  avatarUrl?: string | null;
+  speaking?: boolean;
+  size?: string;
+}) {
+  return (
+    <div
+      className={`relative flex ${size} items-center justify-center rounded-full border-2 border-white shadow-sm overflow-hidden transition ${
+        speaking ? 'ring-2 ring-emerald-400 ring-offset-1' : ''
+      } bg-gradient-to-br from-rose-400 to-violet-500 text-xs font-bold text-white`}
+    >
+      {avatarUrl ? (
+        <img src={withAuthUrl(avatarUrl)} alt={name} className="h-full w-full object-cover" />
+      ) : (
+        <span>{name.slice(0, 1).toUpperCase()}</span>
+      )}
+    </div>
+  );
+}
+
+function AudioWaveBars({ level }: { level: number }) {
+  const weights = [0.55, 1.0, 0.75, 0.45];
+  return (
+    <div className="flex h-4 items-end gap-0.5" aria-label="Live audio wave">
+      {weights.map((w, i) => {
+        const pct = Math.max(22, Math.min(100, Math.round((0.18 + level * w) * 100)));
+        return (
+          <span
+            key={i}
+            className="w-1 rounded-full bg-gradient-to-t from-rose-500 to-pink-400 transition-all duration-100"
+            style={{ height: `${pct}%` }}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 function VideoFeed({
   stream,
-  muted,
+  isRemote,
   mirror,
   label,
   cameraOn,
@@ -29,7 +74,7 @@ function VideoFeed({
   onFullscreen,
 }: {
   stream: MediaStream | null;
-  muted?: boolean;
+  isRemote?: boolean;
   mirror?: boolean;
   label: string;
   cameraOn: boolean;
@@ -44,19 +89,22 @@ function VideoFeed({
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.srcObject = stream;
+      if (stream) void videoRef.current.play().catch(() => {});
     }
   }, [stream]);
 
   return (
     <div
       ref={containerRef}
-      className="group relative aspect-video w-44 overflow-hidden rounded-2xl border border-white/75 bg-gradient-to-br from-rose-950/90 via-purple-950/85 to-rose-900/90 shadow-xl sm:w-52"
+      className="group relative aspect-video w-40 overflow-hidden rounded-2xl border border-white/75 bg-gradient-to-br from-rose-950/90 via-purple-950/85 to-rose-900/90 shadow-xl sm:w-52"
     >
+      {/* Muted on <video> because RoomProvider plays remote audio persistently across all tabs/states */}
       <video
         ref={videoRef}
         autoPlay
         playsInline
-        muted={muted}
+        muted
+        data-remote-call-video={isRemote ? 'true' : undefined}
         className={`h-full w-full object-cover transition-opacity duration-300 ${
           mirror ? '-scale-x-100' : ''
         } ${stream && cameraOn ? 'opacity-100' : 'opacity-0'}`}
@@ -64,24 +112,13 @@ function VideoFeed({
 
       {(!stream || !cameraOn) && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-rose-100/20 to-violet-200/20 text-white">
-          {avatarUrl ? (
-            <img
-              src={withAuthUrl(avatarUrl)}
-              alt={label}
-              className="h-12 w-12 rounded-full border-2 border-white/70 object-cover"
-            />
-          ) : (
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-rose-400/40 text-lg font-semibold text-white ring-2 ring-white/40">
-              {label.slice(0, 1).toUpperCase()}
-            </div>
-          )}
+          <AvatarCircle name={label} avatarUrl={avatarUrl} size="h-11 w-11" />
           <span className="text-[11px] font-medium text-rose-100/90">
             {stream ? 'Camera paused' : 'Camera off'}
           </span>
         </div>
       )}
 
-      {/* Overlay name & mic badge */}
       <div className="absolute inset-x-2 bottom-2 flex items-center justify-between">
         <span className="rounded-full bg-black/45 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-md">
           {label}
@@ -91,7 +128,7 @@ function VideoFeed({
             <button
               onClick={() => onTogglePip(videoRef.current)}
               className="rounded-full bg-black/45 p-1 text-white opacity-0 transition group-hover:opacity-100 hover:bg-rose-500 cursor-pointer"
-              title="Picture-in-Picture"
+              title="Browser Picture-in-Picture"
             >
               <PictureInPicture2 className="h-3 w-3" />
             </button>
@@ -120,14 +157,23 @@ function VideoFeed({
 
 export function FloatingVideoWindows({ hidden = false }: { hidden?: boolean }) {
   const { user, room } = useAuth();
-  const { call, partner, partnerOnline } = useRoom();
-  const [minimized, setMinimized] = useState(false);
+  const {
+    call,
+    partner,
+    partnerOnline,
+    remoteAudioLevel,
+    localAudioLevel,
+    callMinimized,
+    setCallMinimized,
+  } = useRoom();
+  const navigate = useNavigate();
 
   if (hidden || !room) return null;
 
   const isActive = call.status !== 'idle';
   const partnerMember = room.members.find((m) => m.id !== user?.id);
   const partnerLabel = partner?.displayName || partnerMember?.displayName || 'Partner';
+  const combinedWaveLevel = Math.max(remoteAudioLevel, localAudioLevel);
 
   const handlePip = async (videoEl: HTMLVideoElement | null) => {
     if (!videoEl || !document.pictureInPictureEnabled) return;
@@ -188,6 +234,70 @@ export function FloatingVideoWindows({ hidden = false }: { hidden?: boolean }) {
             Join Call
           </button>
         </div>
+      ) : callMinimized ? (
+        /* Sleek Draggable Floating Mini PiP Call Bubble (audio stays 100% live!) */
+        <div
+          data-testid="mini-call-bubble"
+          className="glass-panel flex items-center gap-3 rounded-full px-3.5 py-2 shadow-2xl ring-1 ring-rose-300/70"
+        >
+          <div className="flex -space-x-2.5 cursor-grab active:cursor-grabbing">
+            <AvatarCircle
+              name={partnerLabel}
+              avatarUrl={partner?.avatarUrl || partnerMember?.avatarUrl}
+              speaking={remoteAudioLevel > 0.12}
+              size="h-9 w-9"
+            />
+            <AvatarCircle
+              name={user?.displayName || 'You'}
+              avatarUrl={user?.avatarUrl}
+              speaking={localAudioLevel > 0.12}
+              size="h-9 w-9"
+            />
+          </div>
+
+          <div className="flex flex-col pr-1">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-rose-950 max-w-[90px] truncate">
+                {partnerLabel}
+              </span>
+              <AudioWaveBars level={combinedWaveLevel} />
+            </div>
+            <span className="text-[10px] font-medium text-emerald-600">
+              {call.status === 'connected' ? 'Audio live' : call.status}
+            </span>
+          </div>
+
+          <button
+            onClick={call.toggleMic}
+            className={`rounded-full p-2 transition cursor-pointer ${
+              call.micOn
+                ? 'bg-rose-50 text-rose-800 hover:bg-rose-100'
+                : 'bg-rose-500 text-white'
+            }`}
+            title={call.micOn ? 'Mute microphone' : 'Unmute microphone'}
+            aria-label={call.micOn ? 'Mute call mic' : 'Unmute call mic'}
+          >
+            {call.micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+          </button>
+
+          <button
+            onClick={() => setCallMinimized(false)}
+            className="rounded-full bg-white p-2 text-rose-700 shadow-sm hover:bg-rose-50 cursor-pointer"
+            title="Expand video call"
+            aria-label="Expand video call"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            onClick={call.stopCall}
+            className="rounded-full bg-rose-600 p-2 text-white hover:bg-rose-700 cursor-pointer"
+            title="End call"
+            aria-label="End mini call"
+          >
+            <PhoneOff className="h-3.5 w-3.5" />
+          </button>
+        </div>
       ) : (
         <div className="glass-panel rounded-3xl p-2.5 shadow-2xl">
           <div className="mb-2 flex items-center justify-between px-1.5">
@@ -202,42 +312,45 @@ export function FloatingVideoWindows({ hidden = false }: { hidden?: boolean }) {
                   ? `${call.stats.quality} ${call.stats.rttMs !== null ? `(${call.stats.rttMs}ms)` : ''}`
                   : call.status}
               </span>
-              <span className="cursor-grab text-[10px] text-rose-400 active:cursor-grabbing">
-                Drag
-              </span>
+              <button
+                type="button"
+                onClick={() => navigate('/room/call')}
+                className="text-[10px] font-semibold text-rose-600 hover:underline cursor-pointer"
+              >
+                Full Lounge
+              </button>
             </div>
             <button
-              onClick={() => setMinimized((m) => !m)}
+              onClick={() => setCallMinimized(true)}
               className="rounded-full p-1 text-rose-600 hover:bg-rose-100 cursor-pointer"
-              title={minimized ? 'Expand videos' : 'Minimize videos'}
+              title="Minimize to audio bubble"
+              aria-label="Minimize video call"
             >
-              {minimized ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}
+              <Minimize2 className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {!minimized && (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <VideoFeed
-                stream={call.remoteStream}
-                label={partnerLabel}
-                cameraOn={partner?.cameraOn ?? Boolean(call.remoteStream)}
-                micOn={partner?.micOn ?? Boolean(call.remoteStream)}
-                avatarUrl={partner?.avatarUrl || partnerMember?.avatarUrl}
-                onTogglePip={handlePip}
-                onFullscreen={handleFullscreen}
-              />
-              <VideoFeed
-                stream={call.localStream}
-                muted
-                mirror
-                label={`${user?.displayName || 'You'} (You)`}
-                cameraOn={call.cameraOn}
-                micOn={call.micOn}
-                avatarUrl={user?.avatarUrl}
-                onFullscreen={handleFullscreen}
-              />
-            </div>
-          )}
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <VideoFeed
+              stream={call.remoteStream}
+              isRemote
+              label={partnerLabel}
+              cameraOn={partner?.cameraOn ?? Boolean(call.remoteStream)}
+              micOn={partner?.micOn ?? Boolean(call.remoteStream)}
+              avatarUrl={partner?.avatarUrl || partnerMember?.avatarUrl}
+              onTogglePip={handlePip}
+              onFullscreen={handleFullscreen}
+            />
+            <VideoFeed
+              stream={call.localStream}
+              mirror
+              label={`${user?.displayName || 'You'} (You)`}
+              cameraOn={call.cameraOn}
+              micOn={call.micOn}
+              avatarUrl={user?.avatarUrl}
+              onFullscreen={handleFullscreen}
+            />
+          </div>
 
           {call.error && (
             <p className="mt-1.5 max-w-xs rounded-xl bg-rose-50 px-2.5 py-1 text-[11px] text-rose-700">

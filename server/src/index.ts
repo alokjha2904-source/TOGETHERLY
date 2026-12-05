@@ -20,6 +20,8 @@ import dateNightRoutes from './routes/dateNight.js';
 import rtcRoutes from './routes/rtc.js';
 import youtubeRoutes from './routes/youtube.js';
 import uploadsRoutes from './routes/uploads.js';
+import streaksRoutes, { attachStreaksSocket } from './routes/streaks.js';
+import musicRoutes from './routes/music.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -93,6 +95,8 @@ async function bootstrap() {
   app.use('/api/rtc', rtcRoutes);
   app.use('/api/youtube', youtubeRoutes);
   app.use('/api/uploads', uploadsRoutes);
+  app.use('/api/streaks', streaksRoutes);
+  app.use('/api/music', musicRoutes);
 
   // Return JSON 404 for unknown API paths instead of falling through to SPA HTML
   app.use('/api', (_req, res) => {
@@ -141,7 +145,8 @@ async function bootstrap() {
     console.warn('[Client Dist] client/dist not found — API-only mode.');
   }
 
-  setupSocketServer(httpServer);
+  const io = setupSocketServer(httpServer);
+  attachStreaksSocket(io);
 
   httpServer.listen(env.port, '0.0.0.0', () => {
     console.log(

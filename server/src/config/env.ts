@@ -56,6 +56,10 @@ function buildAllowedOrigins(): string[] {
   if (process.env.RENDER_EXTERNAL_URL) {
     origins.add(process.env.RENDER_EXTERNAL_URL.trim());
   }
+  // Capacitor native mobile app origins (Android/iOS)
+  origins.add('capacitor://localhost');
+  origins.add('https://localhost');
+  origins.add('http://localhost');
   return Array.from(origins);
 }
 
@@ -84,6 +88,13 @@ export const env = {
   turnCredential: process.env.TURN_CREDENTIAL || '',
   turnSharedSecret: process.env.TURN_SHARED_SECRET || '',
   tenorApiKey: process.env.TENOR_API_KEY || '',
+  youtubeApiKey: process.env.YOUTUBE_API_KEY || '',
+  smtpHost: process.env.SMTP_HOST || '',
+  smtpPort: Number(process.env.SMTP_PORT || 587),
+  smtpSecure: process.env.SMTP_SECURE === 'true',
+  smtpUser: process.env.SMTP_USER || '',
+  smtpPass: process.env.SMTP_PASS || '',
+  smtpFrom: process.env.SMTP_FROM || 'TOGETHERLY <no-reply@togetherly.app>',
 };
 
 /**
