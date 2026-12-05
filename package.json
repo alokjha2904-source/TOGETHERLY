@@ -5,9 +5,9 @@
   "description": "TOGETHERLY - A private virtual space for long-distance couples",
   "scripts": {
     "dev": "concurrently -n SERVER,CLIENT -c magenta,cyan \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
-    "install:all": "npm --prefix server ci --no-audit --no-fund && npm --prefix client ci --no-audit --no-fund",
+    "install:all": "node scripts/install-all.mjs",
     "build": "npm --prefix server run db:generate && npm --prefix server run build && npm --prefix client run build",
-    "railway:build": "npm run install:all && npm run build",
+    "railway:build": "node scripts/install-all.mjs --railway && npm run build",
     "start": "npm --prefix server run start",
     "db:generate": "npm --prefix server run db:generate",
     "db:push": "npm --prefix server run db:push",
