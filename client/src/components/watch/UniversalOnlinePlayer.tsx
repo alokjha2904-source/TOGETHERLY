@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRoom } from '../../context/RoomContext';
+import { FullscreenPartnerCircles } from '../call/FullscreenPartnerCircles';
 import { apiRequest } from '../../lib/api';
 import { loadYouTubeIframeApi, type YTPlayer } from '../../lib/youtube';
 import type { OnlineWatchState } from '../../types';
@@ -607,8 +608,11 @@ export function UniversalOnlinePlayer() {
       )}
 
       {/* Video / Website Stage */}
-      <div ref={stageRef} className="glass-dark relative overflow-hidden rounded-3xl shadow-2xl">
-        <div className="relative aspect-video w-full bg-black">
+      <div
+        ref={stageRef}
+        className="glass-dark relative overflow-hidden rounded-3xl shadow-2xl fullscreen:flex fullscreen:flex-col fullscreen:justify-between fullscreen:rounded-none fullscreen:bg-black"
+      >
+        <div className="relative aspect-video w-full flex-1 min-h-0 bg-black">
           {(onlineState.streamType === 'hls' || onlineState.streamType === 'html5') && onlineState.resolvedUrl ? (
             <video
               ref={htmlVideoRef}
@@ -642,6 +646,7 @@ export function UniversalOnlinePlayer() {
                 }
               }}
               onClick={togglePlayPause}
+              onDoubleClick={() => void toggleFullscreen()}
               className="h-full w-full object-contain"
             />
           ) : onlineState.streamType === 'embed-api' && onlineState.provider === 'youtube' ? (
@@ -875,6 +880,9 @@ export function UniversalOnlinePlayer() {
             </div>
           </div>
         </div>
+
+        {/* Small Draggable Partner & Self Circular Cameras inside Fullscreen */}
+        <FullscreenPartnerCircles containerRef={stageRef} />
       </div>
     </div>
   );

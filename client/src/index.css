@@ -50,6 +50,17 @@
   box-shadow: 0 24px 60px -15px rgba(15, 6, 18, 0.45);
 }
 
+.glass-dark:fullscreen {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+  border: none;
+  background: #000000;
+}
+
 .soft-scrollbar::-webkit-scrollbar {
   width: 6px;
   height: 6px;

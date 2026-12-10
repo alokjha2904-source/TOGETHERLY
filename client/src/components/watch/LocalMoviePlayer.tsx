@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRoom } from '../../context/RoomContext';
+import { FullscreenPartnerCircles } from '../call/FullscreenPartnerCircles';
 import { useLocalMovieSync, type LocalStreamMode } from '../../lib/webrtc/useLocalMovieSync';
 import { apiRequest } from '../../lib/api';
 
@@ -581,11 +582,11 @@ export function LocalMoviePlayer() {
         }}
         onDragLeave={() => setDragActive(false)}
         onDrop={handleStageDrop}
-        className={`glass-dark relative overflow-hidden rounded-3xl shadow-2xl ${
+        className={`glass-dark relative overflow-hidden rounded-3xl shadow-2xl fullscreen:flex fullscreen:flex-col fullscreen:justify-between fullscreen:rounded-none fullscreen:bg-black ${
           dragActive ? 'ring-4 ring-rose-400' : ''
         }`}
       >
-        <div className="relative aspect-video w-full bg-black">
+        <div className="relative aspect-video w-full flex-1 min-h-0 bg-black">
           {extAudioUrl && (
             <audio ref={extAudioRef} src={extAudioUrl} preload="auto" className="hidden" />
           )}
@@ -647,6 +648,7 @@ export function LocalMoviePlayer() {
               );
             }}
             onClick={hasVideoSource ? togglePlayPause : undefined}
+            onDoubleClick={hasVideoSource ? () => void toggleFullscreen() : undefined}
             className="h-full w-full object-contain"
           >
             {subtitleUrl && (
@@ -855,6 +857,9 @@ export function LocalMoviePlayer() {
             </div>
           </div>
         </div>
+
+        {/* Small Draggable Partner & Self Circular Cameras inside Fullscreen */}
+        <FullscreenPartnerCircles containerRef={playerContainerRef} />
       </div>
     </div>
   );

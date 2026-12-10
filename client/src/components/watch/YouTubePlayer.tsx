@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Headphones,
   ListMusic,
+  Maximize2,
   Pause,
   Play,
   Plus,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRoom } from '../../context/RoomContext';
+import { FullscreenPartnerCircles } from '../call/FullscreenPartnerCircles';
 import { apiRequest } from '../../lib/api';
 import { extractYouTubeVideoId, loadYouTubeIframeApi, type YTPlayer } from '../../lib/youtube';
 import type { YoutubeQueueItem } from '../../types';
@@ -46,6 +48,7 @@ export function YouTubePlayer() {
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
 
+  const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const playerHostRef = useRef<HTMLDivElement | null>(null);
   const ytPlayerRef = useRef<YTPlayer | null>(null);
   const suppressSyncUntilRef = useRef<number>(0);
@@ -311,6 +314,16 @@ export function YouTubePlayer() {
     emitSync('seek', { currentTime: t, isPlaying });
   };
 
+  const toggleFullscreen = async () => {
+    if (!playerContainerRef.current) return;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await playerContainerRef.current.requestFullscreen();
+    } catch {
+      // Ignore
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* YouTube URL Composer */}
@@ -380,8 +393,11 @@ export function YouTubePlayer() {
 
       {/* Player + Queue */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-4">
-        <div className="glass-dark overflow-hidden rounded-3xl xl:col-span-3">
-          <div className="relative aspect-video w-full bg-black">
+        <div
+          ref={playerContainerRef}
+          className="glass-dark relative overflow-hidden rounded-3xl xl:col-span-3 fullscreen:flex fullscreen:flex-col fullscreen:justify-between fullscreen:rounded-none fullscreen:bg-black"
+        >
+          <div className="relative aspect-video w-full flex-1 min-h-0 bg-black">
             <div ref={playerHostRef} className="h-full w-full" />
             {!youtubeState.videoId && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-[#2b1529] via-[#211229] to-[#1a0f22] p-6 text-center text-white">
@@ -467,26 +483,39 @@ export function YouTubePlayer() {
                 </div>
               </div>
 
-              <select
-                value={playbackRate}
-                disabled={!youtubeState.videoId}
-                onChange={(e) => {
-                  const r = Number(e.target.value);
-                  setPlaybackRate(r);
-                  ytPlayerRef.current?.setPlaybackRate(r);
-                  emitSync('rate', { playbackRate: r });
-                }}
-                className="rounded-xl bg-white/10 px-2.5 py-1.5 text-xs text-rose-100 focus:outline-none cursor-pointer"
-                aria-label="YouTube playback speed"
-              >
-                {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => (
-                  <option key={r} value={r} className="bg-[#241326] text-white">
-                    {r}x
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-2">
+                <select
+                  value={playbackRate}
+                  disabled={!youtubeState.videoId}
+                  onChange={(e) => {
+                    const r = Number(e.target.value);
+                    setPlaybackRate(r);
+                    ytPlayerRef.current?.setPlaybackRate(r);
+                    emitSync('rate', { playbackRate: r });
+                  }}
+                  className="rounded-xl bg-white/10 px-2.5 py-1.5 text-xs text-rose-100 focus:outline-none cursor-pointer"
+                  aria-label="YouTube playback speed"
+                >
+                  {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => (
+                    <option key={r} value={r} className="bg-[#241326] text-white">
+                      {r}x
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => void toggleFullscreen()}
+                  className="rounded-xl p-2 text-rose-200 hover:bg-white/10 cursor-pointer"
+                  title="Fullscreen theater"
+                >
+                  <Maximize2 className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           </div>
+
+          <FullscreenPartnerCircles containerRef={playerContainerRef} />
         </div>
 
         {/* Shared Next Queue */}

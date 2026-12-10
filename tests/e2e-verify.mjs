@@ -462,6 +462,17 @@ async function run() {
     await pageB.waitForSelector('[data-testid="webpage-tap-sync-bar"]', { timeout: 10000 });
     await pageA.getByRole('button', { name: /3-2-1 Play Together/i }).click();
     await pageB.waitForSelector('[data-testid="countdown-sync-overlay"]', { timeout: 10000 });
+
+    // Fullscreen Partner & Self Circular Camera Bubbles inside movie fullscreen
+    await pageA.locator('button[title="Fullscreen theater"]').click();
+    await pageA.waitForSelector('[data-testid="fullscreen-partner-overlay"]', { timeout: 8000 });
+    await pageA.waitForSelector('[data-testid="fullscreen-circle-group"]', { timeout: 8000 });
+    await pageA.waitForFunction(() => {
+      const pv = document.querySelector('[data-testid="fullscreen-partner-circle"] video');
+      return Boolean(document.fullscreenElement && pv && pv.srcObject && pv.videoWidth > 0);
+    }, null, { timeout: 10000 });
+    await pageA.evaluate(() => document.exitFullscreen().catch(() => {}));
+    log('Verified: Fullscreen circular partner camera bubble renders live video inside movie fullscreen!');
     log('Verified: Floating Audio Mixer, Online URL Watch Party (Vimeo + Twitch/Web Tap-Sync) & minimized call audio!');
 
     // 7. YouTube Watch Party queue sync + Date Night + Memories
